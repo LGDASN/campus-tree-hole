@@ -1,10 +1,12 @@
 package com.campus.treehole.config;
 
+import com.campus.treehole.security.AuthInterceptor;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
+import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.ResourceHandlerRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
@@ -13,7 +15,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 
 /**
- * Web 配置 —— CORS 跨域 + 上传图片静态资源映射。
+ * Web 配置 —— CORS 跨域 + 上传图片静态资源映射 + 鉴权拦截器注册。
  *
  * <p><b>职责边界（《项目结构文档.md》2.2）：config 包禁止写业务逻辑。</b>
  */
@@ -21,6 +23,9 @@ import java.nio.file.Paths;
 @Configuration
 @RequiredArgsConstructor
 public class WebConfig implements WebMvcConfigurer {
+
+    /** 鉴权拦截器（校验 @RequireLogin / @RequireAuditor / @RequireAdmin） */
+    private final AuthInterceptor authInterceptor;
 
     /** 图片存放目录（application.yml 的 treehole.upload.dir） */
     @Value("${treehole.upload.dir:./uploads}")
@@ -70,5 +75,39 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowedHeaders("*")
                 .allowCredentials(true)
                 .maxAge(3600);
+    }
+
+    /**
+     * 注册鉴权拦截器。
+     *
+     * <p><b>⭐ 排除路径说明（每一条都有原因，不要随手删）</b>：
+     * <ul>
+     *   <li>{@code /health} —— 健康检查，运维与前端探活需要匿名可访问</li>
+     *   <li>{@code /doc.html}、{@code /webjars/**}、{@code /v3/api-docs/**}、{@code /swagger-ui/**}
+     *       —— Knife4j 接口文档自身的静态资源，被拦截会导致文档页打不开</li>
+     *   <li>{@code /uploads/**} —— 用户上传的图片，浏览器用 {@code <img>} 直接加载，
+     *       <b>不会带 Authorization 头</b>，拦截会导致图片全部 401</li>
+     *   <li>{@code /error} —— Spring Boot 默认错误页，拦截会掩盖真实错误</li>
+     * </ul>
+     *
+     * <p>注意：公开的业务接口（如首页信息流 {@code GET /posts}）<b>不需要在此排除</b> ——
+     * 它们本身没标三级注解，拦截器会自动放行（见 {@link AuthInterceptor#preHandle}）。
+     * 这里排除的只是"非业务接口"。
+     */
+    @Override
+    public void addInterceptors(InterceptorRegistry registry) {
+        registry.addInterceptor(authInterceptor)
+                .addPathPatterns("/**")
+                .excludePathPatterns(
+                        "/health",
+                        "/doc.html",
+                        "/webjars/**",
+                        "/v3/api-docs/**",
+                        "/swagger-ui/**",
+                        "/swagger-resources/**",
+                        "/uploads/**",
+                        "/error"
+                );
+        log.info("鉴权拦截器已注册（校验 @RequireLogin / @RequireAuditor / @RequireAdmin）");
     }
 }

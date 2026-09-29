@@ -41,8 +41,16 @@ spring:
           max-idle: 8
           min-idle: 0
 
-# ==================== 定时任务开关 ====================
-# 开发/联调期默认关闭，避免后台任务干扰数据；演示前改为 true 或用 prod profile 启动
+# ==================== 开发环境专有配置 ====================
 treehole:
+  # ⚠️ 开发环境专用 JWT 密钥。本文件入 git 仓库，因此这个密钥是"公开"的，仅供本地开发。
+  #    HS256 要求密钥至少 32 字节，下面这串 48 字符。
+  #    正式环境必须用环境变量覆盖（见 application.yml 的 ${TREEHOLE_JWT_SECRET:}）：
+  #        setx TREEHOLE_JWT_SECRET "你的随机密钥"
+  jwt:
+    secret: dev-only-secret-key-please-override-in-prod-48chars
+
+  # 定时任务开关：开发/联调期默认关闭，避免后台任务干扰数据；演示前改为 true
   schedule:
     enabled: false
+
