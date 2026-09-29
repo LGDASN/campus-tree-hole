@@ -1,0 +1,324 @@
+# backend 目录索引
+
+> 本文件是后端编码的**施工图 + 进度清单**。文件已全部建好（内容为空），按本表逐个实现即可。
+> 配套文档：《项目结构文档.md》（职责边界与命名规范）、《接口文档.md》（接口契约）、《数据库设计.md》（表结构）。
+>
+> **阅读约定**：表中用**短类名**书写（如 `AuthService`），实际文件为 `AuthService.java`。
+> 全部 **179 个文件**（main/java 163 · main/resources 7 · test/java 9）已建好且为空，
+> 仅 `application.yml`、`application-dev.yml`、`application-local.yml.example` 三个配置文件保留了内容。
+
+---
+
+## 一、依赖与配置（已就绪，无需改动）
+
+| 文件 | 说明 | 状态 |
+|---|---|---|
+| `pom.xml` | 依赖清单（父工程 Boot 3.2.5，三个依赖需显式版本） | ✅ 已写 |
+| `src/main/resources/application.yml` | 公共配置（端口 8080、上下文 `/api/v1`、业务参数） | ✅ 已写 |
+| `src/main/resources/application-dev.yml` | 开发环境（MySQL/Redis 连接、SQL 自动初始化） | ✅ 已写 |
+| `src/main/resources/application-local.yml.example` | AI Key 与 JWT 密钥模板（复制为 `application-local.yml` 使用，不入库） | ✅ 已写 |
+
+---
+
+## 二、启动类与通用层 `common/`
+
+> **职责边界（《项目结构文档.md》2.2）：`common/` 禁止 import 任何业务包**（entity / dto / service）。
+
+| 文件 | 职责 | 关联需求 | 状态 |
+|---|---|---|---|
+| `TreeHoleApplication.java` | 启动类（`@SpringBootApplication` + `@EnableScheduling` + `@EnableAsync`） | — | ⬜ |
+| `common/result/Result.java` | 统一响应 `{code, message, data}` | 接口文档 1.2 | ⬜ |
+| `common/result/CursorResult.java` | 游标分页 `{list, nextCursor, hasMore}`（信息流用） | 接口文档 1.1 | ⬜ |
+| `common/result/PageResult.java` | 普通分页 `{list, total, page, size}`（管理端用） | 接口文档 1.1 | ⬜ |
+| `common/exception/ErrorCode.java` | 错误码枚举（15 个，与接口文档 1.3 节一一对应） | 接口文档 1.3 | ⬜ |
+| `common/exception/BizException.java` | 业务异常（Service 抛，Controller 不 catch） | 流程文档 4.2 | ⬜ |
+| `common/exception/GlobalExceptionHandler.java` | 全局兜底（**兜底分支不返回 e.getMessage()**，防泄露内部结构） | NFR-S-002 | ⬜ |
+| `common/redis/CacheKeys.java` | 缓存 key 常量（防散落） | — | ⬜ |
+| `common/redis/CacheUtil.java` | 缓存读写封装（**异常静默降级**） | 流程文档 5.6 | ⬜ |
+| `common/redis/RateLimiter.java` | ⭐ 频率限制（Redis INCR+EXPIRE，**降级为内存计数**） | FR-ACC-008 等 | ⬜ |
+| `common/util/IpRegionUtil.java` | IP → 省份/校内校外（**仅省级，不落完整 IP**） | E-02 | ⬜ |
+| `common/util/MaskUtil.java` | 手机号脱敏 `138****1234` | NFR-S-009 | ⬜ |
+
+---
+
+## 三、配置层 `config/`
+
+> **职责边界：`config/` 禁止写业务逻辑。**
+
+| 文件 | 职责 | 关联 | 状态 |
+|---|---|---|---|
+| `WebConfig.java` | CORS、拦截器注册、上传目录静态映射 | — | ⬜ |
+| `MybatisPlusConfig.java` | 分页插件 | — | ⬜ |
+| `RedisConfig.java` | RedisTemplate JSON 序列化 | — | ⬜ |
+| `AsyncConfig.java` | 线程池（AI 审核 / AI 回复异步执行） | 流程文档 5.5 | ⬜ |
+| `Knife4jConfig.java` | 接口文档配置（`/doc.html`） | — | ⬜ |
+| `ScheduleConfig.java` | 定时任务开关（**dev 默认关闭**，避免干扰联调） | 流程文档 5.8 | ⬜ |
+
+---
+
+## 四、认证与鉴权 `security/`
+
+| 文件 | 职责 | 关联 | 状态 |
+|---|---|---|---|
+| `JwtUtil.java` | token 签发/解析/校验（**jjwt 0.12.6 API：`parser().verifyWith()`**） | 接口文档 1.5 | ⬜ |
+| `JwtAuthFilter.java` | 过滤器：解析 `Authorization` → 写入 `UserContext` | 接口文档 1.5 | ⬜ |
+| `AuthInterceptor.java` | 拦截器：校验三级注解 | 接口文档 1.5 | ⬜ |
+| `UserContext.java` | ThreadLocal 保存当前登录用户 | — | ⬜ |
+| `CurrentUser.java` | 登录态上下文（userId + role + school） | — | ⬜ |
+| `annotation/RequireLogin.java` | 登录校验（否则 `10002`） | — | ⬜ |
+| `annotation/RequireAuditor.java` | 审核员校验（否则 `10003`） | — | ⬜ |
+| `annotation/RequireAdmin.java` | 管理员校验（否则 `10003`） | — | ⬜ |
+
+---
+
+## 五、控制层 `controller/`
+
+> **职责边界：只做参数校验 + 调 Service + 返回 `Result`。禁止写业务逻辑、禁止 try-catch。**
+
+| 文件 | 对应接口分组 | 接口数 | 状态 |
+|---|---|---|---|
+| `HealthController.java` | 健康检查（验证用） | 1 | ⬜ |
+| `AuthController.java` | 3.1 认证与账号（注册/登录/退出/公约） | 3 | ⬜ |
+| `UserController.java` | 3.1 个人中心/改密/我的树洞评论收藏/隐私设置 | 6 | ⬜ |
+| `UploadController.java` | 3.2 上传（含 EXIF 剥离） | 1 | ⬜ |
+| `PostController.java` | 3.4 发帖/编辑/删除/详情/列表/搜索 | 6 | ⬜ |
+| `AnonymousController.java` | ⭐ 3.3 匿名身份预览/换一个 | 2 | ⬜ |
+| `CommentController.java` | 3.5 评论/回复/删除 | 3 | ⬜ |
+| `InteractionController.java` | 3.5 点赞/收藏（路径跨资源，无类级映射） | 2 | ⬜ |
+| `ReportController.java` | 3.6 举报理由/提交/我的举报 | 3 | ⬜ |
+| `NotificationController.java` | 3.7 通知列表/未读数/标记已读 | 4 | ⬜ |
+| `AuditController.java` | 3.8 审核队列/详情/处置/理由模板 | 4 | ⬜ |
+| `WordController.java` | 3.9 敏感词增删改查/正则测试 | 5 | ⬜ |
+| `AiController.java` | 3.10 AI 配置/识别结果/误判标记 | 5 | ⬜ |
+| `AdminController.java` | 3.11 用户管理/状态/操作日志/参数配置 | 5 | ⬜ |
+
+---
+
+## 六、业务层 `service/` + `service/impl/`
+
+> **职责边界：全部业务规则在这里。禁止跨模块乱调 —— 四条硬约束见《项目结构文档.md》第四章。**
+
+| 接口 | 实现 | 职责 | 核心难点 | 状态 |
+|---|---|---|---|---|
+| `AuthService` | `AuthServiceImpl` | 注册登录、**⭐ 匿名身份生成** | 贴内稳定 + 跨贴重随机 + 贴内不撞名 | ⬜ |
+| `UserService` | `UserServiceImpl` | 个人中心、改密、隐私设置 | **出参不含 phone** | ⬜ |
+| `UploadService` | `UploadServiceImpl` | ⭐ 图片处理 | **EXIF 剥离 + MIME 校验 + 缩略图** | ⬜ |
+| `PostService` | `PostServiceImpl` | ⭐ 发帖主流程 | 检测 → 落库 → 异步 AI（**AI 不在主链路**） | ⬜ |
+| `CommentService` | `CommentServiceImpl` | 评论与二级回复 | **层级只允许两级** | ⬜ |
+| `InteractionService` | `InteractionServiceImpl` | 点赞收藏 | **去重键为 `user_id`**（BR-024） | ⬜ |
+| `FeedService` | `FeedServiceImpl` | 首页列表与过滤链 | **四层过滤顺序不可颠倒** | ⬜ |
+| `SearchService` | `SearchServiceImpl` | 关键词搜索 | ngram 全文索引，可降级 LIKE | ⬜ |
+| `ReportService` | `ReportServiceImpl` | 举报提交与合并 | **合并靠唯一索引，不靠先查后插** | ⬜ |
+| `NotificationService` | `NotificationServiceImpl` | 通知列表与已读 | **点赞通知必须聚合** | ⬜ |
+| `AuditService` | `AuditServiceImpl` | ⭐ 审核队列与处置 | **`FIELD()` 排序** + 条件更新幂等 | ⬜ |
+| `WordFilterService` | `WordFilterServiceImpl` | ⭐⭐ 敏感词引擎 | **AC 自动机 + 变体归一化 + 热更新原子替换** | ⬜ |
+| `AiAuditService` | `AiAuditServiceImpl` | ⭐ AI 内容识别 | **接口抽象 + 降级** | ⬜ |
+| `AiReplyService` | `AiReplyServiceImpl` | ⭐ AI 暖心回复 | **降级 + 强制标识** | ⬜ |
+| `AdminService` | `AdminServiceImpl` | 用户管理、参数配置 | 手机号脱敏；**禁止处置管理员** | ⬜ |
+| `OperationLogService` | `OperationLogServiceImpl` | ⭐ 操作日志写入统一入口 | **只增不改不删** | ⬜ |
+
+> **共 16 组「接口 + 实现」= 32 个文件。**
+
+---
+
+## 七、数据访问层 `mapper/`（13 张表各一个）
+
+| 文件 | 对应表 | 状态 |
+|---|---|---|
+| `UserMapper.java` | `user` | ⬜ |
+| `AnonymousIdentityMapper.java` | ⭐ `anonymous_identity` | ⬜ |
+| `PostMapper.java` | ⭐ `post` | ⬜ |
+| `PostImageMapper.java` | `post_image` | ⬜ |
+| `CommentMapper.java` | `comment` | ⬜ |
+| `LikeRecordMapper.java` | `like_record` | ⬜ |
+| `ReportMapper.java` | `report` | ⬜ |
+| `AuditTaskMapper.java` | `audit_task` | ⬜ |
+| `SensitiveWordMapper.java` | `sensitive_word` | ⬜ |
+| `AiLabelMapper.java` | `ai_label` | ⬜ |
+| `AiReplyMapper.java` | ⭐ `ai_reply` | ⬜ |
+| `NotificationMapper.java` | `notification` | ⬜ |
+| `OperationLogMapper.java` | `operation_log` | ⬜ |
+
+> 简单 CRUD 用 MyBatis-Plus 内置方法；**只有复杂 SQL 才写 `resources/mapper/PostMapper.xml`**（过滤链、搜索、计数回写）。
+
+---
+
+## 八、实体类 `entity/`（13 个，与 13 张表一一对应）
+
+| 文件 | 对应表 | 备注 | 状态 |
+|---|---|---|---|
+| `User.java` | `user` | 含 `role` / `status` / `banUntil` | ⬜ |
+| `AnonymousIdentity.java` | `anonymous_identity` | ⭐ 核心隔离表实体 | ⬜ |
+| `Post.java` | `post` | ⭐ TTL 销毁核心实体 | ⬜ |
+| `PostImage.java` | `post_image` | 含 `exifStripped` 标记 | ⬜ |
+| `Comment.java` | `comment` | 含 `parentId`（最多两级） | ⬜ |
+| `LikeRecord.java` | `like_record` | 点赞与收藏共用（`type` 区分） | ⬜ |
+| `Report.java` | `report` | 含 `reasonCode` / `status` | ⬜ |
+| `AuditTask.java` | `audit_task` | 含 `source` / `priority` / `result` | ⬜ |
+| `SensitiveWord.java` | `sensitive_word` | 含 `category` / `action` / `matchType` | ⬜ |
+| `AiLabel.java` | `ai_label` | 含 `riskScore` / `labels` / `emotionSource` | ⬜ |
+| `AiReply.java` | `ai_reply` | ⭐ 含 `isAiGenerated` + `aiDisclosureText` 强制标识字段 | ⬜ |
+| `Notification.java` | `notification` | 含 `type` / `isRead` | ⬜ |
+| `OperationLog.java` | `operation_log` | 含 `action` / `reason` / 前后快照 | ⬜ |
+
+> 字段名 = 表字段驼峰（`display_name` → `displayName`）。**禁止在 entity 里加业务方法**（状态判断之类放 Service）。
+
+---
+
+## 九、出入参 `dto/`
+
+> **⚠️ 本目录是"用户端零身份泄露"这条硬需求的落点。写 DTO 前先问自己：这个字段是不是身份信息？**
+
+### 9.1 入参 `dto/request/`（15 个）
+
+| 文件 | 用于接口 | 状态 |
+|---|---|---|
+| `RegisterRequest.java` | 3.1.1 注册 | ⬜ |
+| `LoginRequest.java` | 3.1.2 登录 | ⬜ |
+| `ChangePasswordRequest.java` | 3.1.5 修改密码 | ⬜ |
+| `PrivacySettingRequest.java` | 3.1.7 隐私与通知偏好 | ⬜ |
+| `CreatePostRequest.java` | 3.4.1 发布树洞 | ⬜ |
+| `UpdatePostRequest.java` | 3.4.2 编辑帖子 | ⬜ |
+| `CreateCommentRequest.java` | 3.5.1 发表评论 | ⬜ |
+| `InteractionRequest.java` | 3.5.4 / 3.5.5 点赞与收藏（`cancel` 字段） | ⬜ |
+| `ReportRequest.java` | 3.6.2 提交举报 | ⬜ |
+| `AuditHandleRequest.java` | 3.8.3 处置 | ⬜ |
+| `WordSaveRequest.java` | 3.9.2 / 3.9.3 敏感词新增与修改 | ⬜ |
+| `WordTestRequest.java` | 3.9.5 词条匹配测试 | ⬜ |
+| `AiConfigRequest.java` | 3.10.4 修改 AI 配置 | ⬜ |
+| `UserStatusRequest.java` | 3.11.2 禁言/封禁/解禁 | ⬜ |
+| `ParamConfigRequest.java` | 3.11.5 修改参数配置 | ⬜ |
+
+### 9.2 出参 `dto/response/`（23 个）
+
+| 文件 | 用于接口 | 关键约束 | 状态 |
+|---|---|---|---|
+| `LoginResponse.java` | 3.1.2 登录 | 含 token / userId / role / school | ⬜ |
+| `UserInfoResponse.java` | 3.1.4 当前用户信息 | **phone 必须脱敏** | ⬜ |
+| `PostDetailResponse.java` | 3.4.5 帖子详情 | 含 `aiReply`（内嵌 AI 标识） | ⬜ |
+| `FeedItemResponse.java` | 3.4.4 首页信息流 | 含 `liked` / `favorited` 批量查询结果 | ⬜ |
+| `AnonymousIdentityResponse.java` | 3.3.1 / 3.3.2 匿名身份 | 只含 `displayName` + `avatarSeed` | ⬜ |
+| `CommentResponse.java` | 3.5.2 评论列表 | 二级回复内嵌 `replies` | ⬜ |
+| `UploadResponse.java` | 3.2.1 上传图片 | 含 `exifStripped` | ⬜ |
+| `ReportReasonResponse.java` | 3.6.1 举报理由列表 | 含默认优先级 | ⬜ |
+| `ReportItemResponse.java` | 3.6.3 我的举报 | **不含被举报方处置细节** | ⬜ |
+| `NotificationResponse.java` | 3.7.1 通知列表 | **不含对方身份** | ⬜ |
+| `UnreadCountResponse.java` | 3.7.2 未读数量 | 仅 `unreadCount` | ⬜ |
+| `AuditTaskResponse.java` | 3.8.1 审核队列 | **不含 `userId`** | ⬜ |
+| **`AuditPostVO.java`** | 3.8.1 / 3.8.2 审核出参 | ⭐⭐ **只含 `anonymousIdentityId` + `displayName`，绝不含 `userId`** | ⬜ |
+| `AuditTaskDetailResponse.java` | 3.8.2 任务详情 | 含 AI 结果与历史举报（**不含举报人**） | ⬜ |
+| `AuditReasonResponse.java` | 3.8.4 处置理由模板 | 含 `pointing`（点名挂人）理由 | ⬜ |
+| `WordResponse.java` | 3.9.1 敏感词列表 | 含 `hitCount` | ⬜ |
+| `WordTestResponse.java` | 3.9.5 匹配测试 | **必含 `normalizedText`** | ⬜ |
+| `AiConfigResponse.java` | 3.10.3 查询 AI 配置 | 含开关/阈值/兜底模板 | ⬜ |
+| `AiLabelResponse.java` | 3.10.1 识别结果列表 | **不含 `userId`** | ⬜ |
+| **`AiReplyVO.java`** | 帖子详情内嵌 | ⭐ **必含 `isAiGenerated` + `aiDisclosureText`** | ⬜ |
+| `UserListItemResponse.java` | 3.11.1 用户列表 | **phone 必须脱敏** | ⬜ |
+| `OperationLogResponse.java` | 3.11.3 操作日志 | 快照只含变更字段，**不含内容全文** | ⬜ |
+| `ParamConfigResponse.java` | 3.11.4 参数配置查询 | 含 TTL 档位与限流阈值 | ⬜ |
+
+---
+
+## 十、枚举 `enums/`（13 个）
+
+> **枚举值与《数据库设计.md》第三节必须一一对应。改枚举 = 先改文档再改代码。** 建议用 `@Getter` + 构造器存 `code` 字符串，并提供 `fromCode()` 静态方法。
+
+| 文件 | 取值 | 状态 |
+|---|---|---|
+| `UserRole.java` | `user` / `auditor` / `admin` | ⬜ |
+| `UserStatus.java` | `normal` / `muted` / `limited` / `banned` | ⬜ |
+| `PostStatus.java` | `draft` / `pending` / `published` / `self_only` / `blocked` / `destroyed` / `deleted` | ⬜ |
+| `IdentityScope.java` | `post` / `daily` | ⬜ |
+| `EmotionTag.java` | `none` / `happy` / `anxious` / `sad` / `angry` / `help` / `confess` / `complain` / `thank` / `slack` | ⬜ |
+| `ReportReason.java` | `abuse` / `bullying` / `porn` / `ad` / `rumor` / `politics` / `privacy` / `self_harm` / `other` | ⬜ |
+| `ReportStatus.java` | `pending` / `processing` / `valid` / `invalid` / `duplicate` | ⬜ |
+| `AuditSource.java` | `word` / `report` / `ai` | ⬜ |
+| `AuditPriority.java` | `low` / `medium` / `high` / `urgent` | ⬜ |
+| `AuditResult.java` | `pass` / `limit` / `block` / `ban` | ⬜ |
+| `WordCategory.java` | `politics` / `porn` / `abuse` / `ad` / `privacy` / `self_harm` / `other` | ⬜ |
+| `WordAction.java` | `log` / `replace` / `intercept` / `reject` | ⬜ |
+| `NotificationType.java` | `comment` / `reply` / `like` / `favorite` / `audit` / `report` / `system` | ⬜ |
+
+---
+
+## 十一、敏感词引擎 `filter/`（⭐⭐ 全项目最难点）
+
+> **职责边界：`filter/` 只做文本匹配，不查库、不写库，词库由 Service 传入。**
+
+| 文件 | 职责 | 状态 |
+|---|---|---|
+| `AcAutomaton.java` | AC 自动机（Trie 树 + 失败指针 + 一次扫描多模式匹配） | ⬜ |
+| `AcAutomatonBuilder.java` | 从词库构建自动机（BFS 构建失败指针） | ⬜ |
+| `TextNormalizer.java` | ⭐ 变体归一化（全角→半角、去间隔符、小写、拼音） | ⬜ |
+| `PinyinConverter.java` | 汉字→拼音（读 `resources/pinyin/pinyin.txt`） | ⬜ |
+| `WordFilterContext.java` | 词库内存快照 + 版本号（**热更新原子替换**） | ⬜ |
+| `MatchResult.java` | 匹配结果（命中词/分类/动作/位置） | ⬜ |
+
+> **⚠️ 失败指针写错不会抛异常，只会静默漏匹配** —— 必须写单测（见第十三节），这块不许 AI 自由发挥。
+
+---
+
+## 十二、AI 封装 `ai/` 与定时任务 `task/`
+
+| 文件 | 职责 | 关键要求 | 状态 |
+|---|---|---|---|
+| `ai/ContentAuditClient.java` | 内容识别客户端**接口** | 抽象，便于替换 | ⬜ |
+| `ai/impl/HttpContentAuditClient.java` | 基于 `RestClient` 的 HTTP 实现 | 超时 5s | ⬜ |
+| `ai/AiReplyClient.java` | 暖心回复客户端**接口** | 抽象，便于降级 | ⬜ |
+| `ai/impl/HttpAiReplyClient.java` | 基于 `RestClient` 的 HTTP 实现 | 失败用兜底模板 | ⬜ |
+| `ai/AiReplyTemplates.java` | ⭐ 兜底模板 | **保证演示不空白** | ⬜ |
+| `ai/AiProperties.java` | 配置绑定（开关/阈值/超时/Key） | 不硬编码 | ⬜ |
+| `task/DestroyScanTask.java` | ⭐ TTL 销毁扫描 | **条件更新 + 受影响行数判幂等** | ⬜ |
+| `task/AiAuditAsyncService.java` | ⭐ AI 审核异步执行 | `@Async`，**不阻塞发帖** | ⬜ |
+
+---
+
+## 十三、测试 `src/test/java/`（9 个，都是核心验证）
+
+| 文件 | 验证什么 | 对应测试项 | 状态 |
+|---|---|---|---|
+| `filter/AcAutomatonTest.java` | ⭐ 多模式命中 + **失败指针正确性** + 边界 | — | ⬜ |
+| `filter/TextNormalizerTest.java` | ⭐ 全角/间隔符/大小写/拼音归一化 | `T-WORD-002/003` | ⬜ |
+| `filter/WordFilterPerfTest.java` | ⭐ **性能对比实验（论文数据来源）** | `T-WORD-008` | ⬜ |
+| `service/AnonymousIdentityTest.java` | ⭐ 贴内稳定 + 跨贴重随机 + 贴内不撞名 | `T-ANON-001/002/003` | ⬜ |
+| `service/NoIdentityLeakTest.java` | ⭐⭐ **用户端接口零身份字段断言（最重要）** | `T-ANON-010/011` | ⬜ |
+| `service/LikeDedupTest.java` | ⭐ 换匿名身份后仍不能重复点赞 | `T-INT-002` | ⬜ |
+| `service/UploadExifTest.java` | ⭐ EXIF 剥离（含 GPS 的图片） | `T-ANON-030` | ⬜ |
+| `service/AiDegradeTest.java` | ⭐ AI 不可用时降级不阻断发布 | `T-AI-004` | ⬜ |
+| `task/DestroyIdempotentTest.java` | ⭐ TTL 销毁幂等（重复执行只销毁一次） | `T-TTL-004` | ⬜ |
+
+---
+
+## 十四、资源文件 `src/main/resources/`
+
+| 文件 | 职责 | 关联文档 | 状态 |
+|---|---|---|---|
+| `mapper/PostMapper.xml` | 过滤链 SQL / 搜索 SQL / 计数回写 SQL | 数据库设计 | ⬜ |
+| `pinyin/pinyin.txt` | 汉字→拼音映射表 | 流程文档 5.3 | ⬜ |
+| `sql/schema.sql` | **13 张表 DDL**（`CREATE TABLE IF NOT EXISTS` 幂等） | 数据库设计 第二章 | ⬜ |
+| `sql/seed.sql` | 种子数据（管理员 / 敏感词库 / 危机资源，`INSERT IGNORE` 幂等） | 数据库设计 第六章 | ⬜ |
+
+> **`schema.sql` 是最该优先完成的**：内容可从《数据库设计.md》第二章整段复制，改 `CREATE TABLE` 为 `CREATE TABLE IF NOT EXISTS` 即可。
+
+---
+
+## 十五、建议的开工顺序
+
+| 顺序 | 做什么 | 为什么 |
+|---|---|---|
+| 1 | `sql/schema.sql` + `sql/seed.sql` | 后端一切的起点；**MySQL 服务需先启动**（需管理员权限） |
+| 2 | `common/result/*` + `common/exception/*` | 所有接口的返回格式基础 |
+| 3 | `config/*` + `security/*` | 框架能力就位 |
+| 4 | `entity/*` + `enums/*` + `mapper/*` | 数据层就位 |
+| 5 | 按接口文档 3.1 → 3.2 → 3.3 顺序实现 | 先打通"注册登录 → 上传 → 匿名身份" |
+| 6 | `filter/*`（**最难点，放精力最充沛时做**） | 第 4 周再做 |
+| 7 | `ai/*` + `task/*` | 第 5 周再做 |
+
+---
+
+## 十六、四条跨模块硬约束（写代码前必读）
+
+1. **敏感词检测**只调 `WordFilterService.check(text)`，不许手写关键词遍历。
+2. **AI 调用**只调 `AiAuditService` / `AiReplyService`，不许在业务 Service 里直接写 HTTP。
+3. **操作日志**只走 `@OperationLog` 注解 + AOP，不许手工 insert `operation_log`。
+4. **匿名身份**只调 `AuthService.getOrCreateIdentity(postId, userId)`，不许自己随机昵称。

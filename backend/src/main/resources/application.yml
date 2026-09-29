@@ -1,0 +1,74 @@
+server:
+  port: 8080
+  servlet:
+    context-path: /api/v1          # 与《接口文档.md》1.1 节 Base URL 一致
+  tomcat:
+    uri-encoding: UTF-8
+
+spring:
+  application:
+    name: campus-tree-hole
+  profiles:
+    active: dev                     # 默认开发环境；本机私有配置放 application-local.yml
+  servlet:
+    multipart:
+      max-file-size: 10MB           # 单张图片上限（FR-POST-002）
+      max-request-size: 100MB       # 一次最多 9 张，留余量
+  jackson:
+    date-format: yyyy-MM-dd HH:mm:ss
+    time-zone: GMT+8
+    default-property-inclusion: non_null   # null 字段不返回，减小响应体积
+
+mybatis-plus:
+  mapper-locations: classpath*:mapper/**/*.xml
+  type-aliases-package: com.campus.treehole.entity
+  configuration:
+    map-underscore-to-camel-case: true      # 表字段 snake_case → 实体 camelCase
+    log-impl: org.apache.ibatis.logging.stdout.StdOutImpl   # 打印 SQL，开发期必需
+  global-config:
+    db-config:
+      id-type: auto
+      logic-delete-field: deletedAt         # 逻辑删除字段（帖子/评论软删除）
+      logic-delete-value: "NOW()"
+      logic-not-delete-value: "null"
+
+# ==================== 业务参数（可在管理端动态覆盖，见《接口文档.md》3.11.4） ====================
+treehole:
+  upload:
+    # 图片存放目录（相对项目根目录）；该目录已在 .gitignore 中排除
+    dir: ./uploads
+    # 对外访问前缀（WebConfig 会把它映射为静态资源）
+    url-prefix: /uploads
+    max-count: 9                    # 单帖最多 9 张
+    thumb-width: 400                # 缩略图宽度（列表页用）
+  jwt:
+    # 密钥走环境变量或 application-local.yml，绝不写死在仓库里
+    secret: ${TREEHOLE_JWT_SECRET:}
+    expire-days: 7                  # 与《接口文档.md》1.1 节一致
+  ai:
+    # AI 配置默认关闭，等申请到 Key 再在 application-local.yml 打开
+    audit-enabled: false
+    audit-threshold: 0.7
+    audit-timeout-ms: 5000
+    reply-enabled: false
+    reply-timeout-ms: 8000
+    reply-daily-limit: 200
+  word-filter:
+    # 词库版本比对间隔（秒），用于热更新（FR-WORD-003）
+    reload-interval-seconds: 60
+
+# ==================== Knife4j 接口文档 ====================
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+  api-docs:
+    path: /v3/api-docs
+knife4j:
+  enable: true
+  setting:
+    language: zh_cn
+
+logging:
+  level:
+    root: info
+    com.campus.treehole: debug

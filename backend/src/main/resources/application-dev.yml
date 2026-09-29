@@ -1,0 +1,48 @@
+# ==================== 开发环境配置 ====================
+# 连接参数为全组统一约定，见《开发组件清单.md》1.1 节。
+# 任何人改端口/密码必须同步全组，否则前后端与其他成员的本地环境会对不上。
+spring:
+  datasource:
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    # 关键参数说明：
+    #   useUnicode + characterEncoding=utf8 —— 中文与 emoji 必需（本项目帖子会大量出现 emoji）
+    #   serverTimezone=Asia/Shanghai       —— 避免时间差 8 小时
+    #   allowMultiQueries=true             —— 允许一次执行多条 SQL，schema.sql/seed.sql 初始化需要
+    url: jdbc:mysql://127.0.0.1:3306/campus_tree_hole?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true&allowMultiQueries=true
+    username: root
+    # 密码由 D1 站会统一商定后填这里（本文件入仓库，因此全组必须一致）
+    password: 123456
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 30000
+
+  sql:
+    init:
+      # 启动时自动执行 schema.sql 与 seed.sql（幂等，可重复执行）
+      # 说明：本项目用 always + 幂等 SQL 的方式，而不是 never + 手工执行
+      #      —— 这样换机器/重装数据库后启动即可跑通，且不会踩命令行字符集导致的中文乱码坑
+      mode: always
+      schema-locations: classpath:sql/schema.sql
+      data-locations: classpath:sql/seed.sql
+      encoding: UTF-8
+      continue-on-error: false
+
+  data:
+    redis:
+      host: 127.0.0.1
+      port: 6379
+      password: 123456
+      database: 0
+      timeout: 3000ms
+      lettuce:
+        pool:
+          max-active: 8
+          max-idle: 8
+          min-idle: 0
+
+# ==================== 定时任务开关 ====================
+# 开发/联调期默认关闭，避免后台任务干扰数据；演示前改为 true 或用 prod profile 启动
+treehole:
+  schedule:
+    enabled: false

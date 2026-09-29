@@ -1,0 +1,19 @@
+{
+  "java.configuration.runtimes": [
+    { "name": "JavaSE-17", "path": "C:/Program Files/Java/jdk-17" }
+  ],
+  "java.compile.nullAnalysis.mode": "automatic",
+  "editor.formatOnSave": true,
+  "files.eol": "\n",
+  "files.encoding": "utf8",
+  "files.autoGuessEncoding": false,
+  "[java]": {
+    "editor.defaultFormatter": "redhat.java"
+  },
+  "[vue]": {
+    "editor.defaultFormatter": "Vue.volar"
+  },
+  "[markdown]": {
+    "editor.wordWrap": "on"
+  }
+}
