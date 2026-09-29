@@ -1,11 +1,10 @@
 {
   "recommendations": [
     "vscjava.vscode-java-pack",
-    "vmware.vscode-boot-dev-pack",
     "vscjava.vscode-lombok",
-    "MybatisX.mybatisx",
+    "howardzuo.vscode-mybatisx",
     "redhat.vscode-xml",
-    "eamodio.gitlens",
-    "yzhang.markdown-all-in-one"
+    "Vue.volar",
+    "redis.redis-for-vscode"
   ]
 }
