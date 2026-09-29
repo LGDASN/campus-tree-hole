@@ -300,19 +300,61 @@
 
 > **`schema.sql` 是最该优先完成的**：内容可从《数据库设计.md》第二章整段复制，改 `CREATE TABLE` 为 `CREATE TABLE IF NOT EXISTS` 即可。
 
+### 14.1 ⚠️ 两个启动期的坑（已踩过，务必知道）
+
+**坑 1：空的 Mapper XML 会导致启动失败**
+
+```
+Failed to parse mapping resource: 'target/classes/mapper/PostMapper.xml'
+Caused by: SAXParseException: 文件提前结束
+```
+
+`application.yml` 配了 `mapper-locations: classpath*:mapper/**/*.xml`，MyBatis 会扫描该目录下**所有** xml 并解析。因此 `PostMapper.xml` 即便暂时没有 SQL，**也必须保留合法的 XML 骨架**（XML 声明 + DOCTYPE + `<mapper>` 根标签），不能是空文件。
+
+**同理适用于所有 mapper xml** —— 以后新增 `CommentMapper.xml` 等文件时，先写骨架再填 SQL。
+
+**坑 2：用 PowerShell 测接口看到中文乱码 —— 不是服务端问题**
+
+```
+{"redis":{"usage":"éæµè®¡æ° / ææè¯çæ¬å· ..."}}   ← 看起来像 bug，其实不是
+```
+
+**真相**：Spring Boot 3 的 JSON 响应头是 `Content-Type: application/json`，**不带 `charset=UTF-8`**（这是它的正常行为，RFC 8259 规定 JSON 默认 UTF-8）。而 **PowerShell 的 `Invoke-RestMethod` / `Invoke-WebRequest` 在没有 charset 时会按 Latin-1 解码**，于是中文变乱码。
+
+**验证方法**：同一段字节按两种编码解码对比，UTF-8 正常就说明服务端没问题：
+
+```powershell
+$resp  = Invoke-WebRequest -Uri 'http://127.0.0.1:8080/api/v1/health' -UseBasicParsing
+$bytes = $resp.RawContentStream.ToArray()
+[System.Text.Encoding]::UTF8.GetString($bytes)                          # ✅ 中文正常
+[System.Text.Encoding]::GetEncoding('ISO-8859-1').GetString($bytes)     # ❌ 乱码
+```
+
+**结论与建议**：
+- **浏览器与 axios 默认按 UTF-8 处理 JSON，不受影响**，前端联调不会有这个问题。
+- 用命令行测接口时，用上面显式 UTF-8 解码的写法，或者直接用 **Knife4j 页面**（`/doc.html`）测，不要被乱码误导去改服务端编码配置（`spring.mvc.charset.force` 对此**无效**，已试过）。
+
 ---
 
 ## 十五、建议的开工顺序
 
-| 顺序 | 做什么 | 为什么 |
-|---|---|---|
-| 1 | `sql/schema.sql` + `sql/seed.sql` | 后端一切的起点；**MySQL 服务需先启动**（需管理员权限） |
-| 2 | `common/result/*` + `common/exception/*` | 所有接口的返回格式基础 |
-| 3 | `config/*` + `security/*` | 框架能力就位 |
-| 4 | `entity/*` + `enums/*` + `mapper/*` | 数据层就位 |
-| 5 | 按接口文档 3.1 → 3.2 → 3.3 顺序实现 | 先打通"注册登录 → 上传 → 匿名身份" |
-| 6 | `filter/*`（**最难点，放精力最充沛时做**） | 第 4 周再做 |
-| 7 | `ai/*` + `task/*` | 第 5 周再做 |
+| 顺序 | 做什么 | 为什么 | 状态 |
+|---|---|---|---|
+| 1 | `sql/schema.sql` + `sql/seed.sql` | 后端一切的起点；**MySQL 服务需先启动**（需管理员权限） | ✅ schema.sql 已完成（13 张表） |
+| 2 | `common/result/*` + `common/exception/*` | 所有接口的返回格式基础 | ✅ 已完成 |
+| 3 | 启动类 + `config/*`（Web/Redis/Knife4j） | 框架能力就位，能跑起来 | ✅ 已完成 |
+| 4 | `entity/*` + `enums/*` + `mapper/*` | 数据层就位 | ⬜ 下一步 |
+| 5 | 按接口文档 3.1 → 3.2 → 3.3 顺序实现 | 先打通"注册登录 → 上传 → 匿名身份" | ⬜ |
+| 6 | `filter/*`（**最难点，放精力最充沛时做**） | 第 4 周再做 | ⬜ |
+| 7 | `ai/*` + `task/*` | 第 5 周再做 | ⬜ |
+
+**当前已可运行**：
+
+```bash
+cd backend && mvn spring-boot:run
+# 健康检查： http://localhost:8080/api/v1/health   （探活 MySQL 与 Redis）
+# 接口文档： http://localhost:8080/api/v1/doc.html （Knife4j）
+```
 
 ---
 

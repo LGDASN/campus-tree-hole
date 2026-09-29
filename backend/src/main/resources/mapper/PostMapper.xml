@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  PostMapper —— 帖子相关的复杂 SQL。
+
+  【为什么需要这个 xml 文件】
+  简单 CRUD 用 MyBatis-Plus 内置方法就够了（BaseMapper 的 selectById / update / delete 等），
+  只有"复杂 SQL"才写 xml。本项目属于复杂 SQL 的只有三类：
+
+    1. 首页列表过滤链 —— 校园围墙 + 屏蔽用户 + 限流内容 + 已销毁内容，多层条件组合
+    2. 关键词搜索 —— MATCH ... AGAINST（ngram 全文索引）
+    3. 计数回写 —— 冗余计数的批量校正
+
+  【⚠️ 一个启动期的坑（已踩过）】
+  application.yml 配了 mapper-locations: classpath*:mapper/**/*.xml，
+  MyBatis 会扫描该目录下**所有** xml 并解析。
+  因此本文件即便暂时没有 SQL，也**必须保留合法的 XML 骨架**
+  （XML 声明 + DOCTYPE + <mapper> 根标签），否则启动报错：
+    "Failed to parse mapping resource ... 文件提前结束"
+
+  【namespace 命名规范】
+  namespace 必须与对应 Mapper 接口的全限定名完全一致，MyBatis 才能把
+  接口方法与这里定义的 statement 绑定起来。
+-->
+<mapper namespace="com.campus.treehole.mapper.PostMapper">
+
+    <!-- ========================================================================
+         待实现（按开发阶段顺序补充）
+
+         阶段三（D13-D23）：
+           · selectFeed          首页信息流（四层过滤链，游标分页）
+           · selectBySchoolAndStatus  按学校与状态查询
+
+         阶段三（搜索）：
+           · searchByKeyword     关键词搜索（MATCH AGAINST，可降级 LIKE）
+
+         阶段四（D24-D33）：
+           · markDestroyed       ⭐ TTL 销毁的条件更新（幂等核心）
+                                   UPDATE post SET status='destroyed', destroyed_at=NOW(3)
+                                    WHERE id=#{id} AND destroyed_at IS NULL
+         ======================================================================== -->
+
+</mapper>
