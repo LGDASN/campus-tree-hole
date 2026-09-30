@@ -56,4 +56,24 @@ public interface AuthService {
      *         {@code 10005} 认证失败 · {@code 10008} 失败过多被锁定 · {@code 10006} 账号已封禁
      */
     LoginResponse login(LoginRequest request);
+
+    /**
+     * 退出登录 —— 对应 {@code POST /auth/logout}（3.1.3）。
+     *
+     * <p><b>为什么 JWT 还需要服务端退出</b>：JWT 是<b>无状态</b>的，
+     * 签发后在有效期内无法作废。若退出只在前端清 localStorage，
+     * <b>被截获或复制走的 token 在剩余 7 天内仍然可用</b>。
+     * 本方法把该 token 的摘要写入 Redis 黑名单（TTL = token 剩余有效期），
+     * 之后携带它的请求会在鉴权阶段被拒 —— 成本极低，但堵住了这个洞。
+     *
+     * <p><b>⭐ 幂等</b>：对同一个 token 重复调用不会报错（黑名单是覆盖写）。
+     *
+     * <p><b>⭐ Redis 不可用时降级</b>：{@code CacheUtil} 内部已 try-catch，
+     * 此时等于"仅前端清除"。<b>退出功能不可因缓存故障而失败</b>
+     * （《开发流程文档.md》5.7 降级铁律）—— 用户可以退出，只是该 token 在服务端仍有效。
+     *
+     * @param authorizationHeader 原始 {@code Authorization} 请求头（含 {@code Bearer } 前缀），
+     *                            由 Controller 原样传入，<b>前缀剥离在黑名单那一层统一做</b>
+     */
+    void logout(String authorizationHeader);
 }

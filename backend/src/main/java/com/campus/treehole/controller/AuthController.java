@@ -4,6 +4,7 @@ import com.campus.treehole.common.result.Result;
 import com.campus.treehole.dto.request.LoginRequest;
 import com.campus.treehole.dto.request.RegisterRequest;
 import com.campus.treehole.dto.response.LoginResponse;
+import com.campus.treehole.security.annotation.RequireLogin;
 import com.campus.treehole.service.AuthService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -12,6 +13,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -83,5 +85,36 @@ public class AuthController {
     @PostMapping("/login")
     public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
         return Result.success(authService.login(request));
+    }
+
+    /**
+     * 退出登录 —— {@code POST /auth/logout}（3.1.3）。
+     *
+     * <p><b>需要登录</b>（{@code @RequireLogin}）：未携带 token 或 token 已失效返回 {@code 10002}。
+     * 注意 <b>JWT 无状态，退出只能靠服务端黑名单</b>——详见 {@code AuthService.logout} 的说明。
+     *
+     * <p><b>⭐ 为什么直接读原始请求头而不是从 UserContext 取</b>：
+     * 黑名单要记的是"<b>这一个 token</b>"，而 {@code UserContext} 只保留了 userId/role/school，
+     * 不含 token 本身（那是刻意的——登录态上下文里不该放凭证）。
+     * 因此这里必须把原始 `Authorization` 头透传给 Service。
+     */
+    @Operation(summary = "退出登录",
+            description = """
+                    把当前 token 加入服务端黑名单（TTL = token 剩余有效期），使其立即失效。
+
+                    **为什么 JWT 需要服务端退出**：JWT 无状态、签发后无法撤销。
+                    若只清前端 localStorage，被复制走的 token 在剩余 7 天内仍可用。
+
+                    **前端拿到 `code=0` 后需清除本地 token 与用户信息**（两者都要做）。
+
+                    **幂等**：重复调用不会报错。
+
+                    **Redis 不可用时降级**：等于"仅前端清除"，接口仍返回成功（不会因缓存故障而无法退出）。
+                    """)
+    @RequireLogin
+    @PostMapping("/logout")
+    public Result<Void> logout(@RequestHeader(value = "Authorization", required = false) String authorization) {
+        authService.logout(authorization);
+        return Result.success();
     }
 }

@@ -98,6 +98,17 @@ public class JwtUtil {
         Date now = new Date();
         Date expire = new Date(now.getTime() + expireMillis);
         return Jwts.builder()
+                // ⭐ jti（JWT ID）：保证"每次登录签发的 token 都不同"。
+                //
+                // 为什么必须加：JWT 的 iat 只精确到**秒**，而本方法的其余声明
+                //（userId/role/school）在同一秒内完全相同 —— 于是同一秒的两次登录
+                // 会产生**逐字节相同**的 token（已实测确认）。
+                // 后果：一个用户在两台设备上同一秒登录，拿到同一个 token；
+                // 退出其中一台会把另一台也踢下线，与"退出只影响当前 token"的承诺矛盾。
+                //
+                // 用 UUID 而非序号：无需落库、无需协调、天然唯一。
+                // 注意 jti 只是"标识"，黑名单仍是按整个 token 的摘要判定，两者不冲突。
+                .id(java.util.UUID.randomUUID().toString())
                 .subject(String.valueOf(userId))
                 .claim(CLAIM_USER_ID, userId)
                 .claim(CLAIM_ROLE, role)

@@ -78,7 +78,7 @@
 | 文件 | 对应接口分组 | 接口数 | 状态 |
 |---|---|---|---|
 | `HealthController.java` | 健康检查（验证用） | 1 | ✅ |
-| `AuthController.java` | 3.1 认证与账号（注册 ✅ / 登录 ✅ / 退出 / 公约） | 3 | 部分（2/3） |
+| `AuthController.java` | 3.1 认证与账号（注册 ✅ / 登录 ✅ / 退出 ✅ / 公约） | 3 | ✅ |
 | `UserController.java` | 3.1 个人中心/改密/我的树洞评论收藏/隐私设置 | 6 | ⬜ |
 | `UploadController.java` | 3.2 上传（含 EXIF 剥离） | 1 | ⬜ |
 | `PostController.java` | 3.4 发帖/编辑/删除/详情/列表/搜索 | 6 | ⬜ |

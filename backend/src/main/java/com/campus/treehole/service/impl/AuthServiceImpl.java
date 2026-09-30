@@ -15,6 +15,7 @@ import com.campus.treehole.enums.UserRole;
 import com.campus.treehole.enums.UserStatus;
 import com.campus.treehole.mapper.UserMapper;
 import com.campus.treehole.security.JwtUtil;
+import com.campus.treehole.security.UserContext;
 import com.campus.treehole.service.AuthService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -250,5 +251,41 @@ public class AuthServiceImpl implements AuthService {
         response.setSchool(user.getSchool());
         response.setStatus(user.getStatus());
         return response;
+    }
+
+    /**
+     * 退出登录 —— 对应 {@code POST /auth/logout}（3.1.3）。
+     *
+     * <p><b>实现只有一行核心逻辑</b>：把 token 摘要写入 Redis 黑名单。
+     * 真正的作废动作发生在 <b>下一次请求的鉴权阶段</b> ——
+     * {@code JwtUtil.parse()} 会查黑名单，命中则返回 {@code null}，
+     * 于是过滤器视为"未登录"，受保护接口返回 {@code 10002}。
+     *
+     * <p><b>⭐ 这里不需要（也不能）删除任何数据库数据</b>：
+     * JWT 是无状态的，token 本身不落库，所以"退出"只能是"把它记进黑名单"。
+     *
+     * <p><b>前端职责</b>：拿到 {@code code=0} 后清除本地的 token 与用户信息。
+     * 服务端黑名单与前端清除<b>两者都要做</b>——前者防 Token 复用，后者是体验。
+     */
+    @Override
+    public void logout(String authorizationHeader) {
+        // 剥离 "Bearer " 前缀；Controller 已保证本接口带 @RequireLogin，
+        // 因此走到这里必然有合法 token（此处仍做一次剥离的容错，见 JwtUtil.stripPrefix）
+        String token = JwtUtil.stripPrefix(authorizationHeader);
+        if (token == null || token.isBlank()) {
+            // 理论上不可达（@RequireLogin 已拦截无 token 的请求）。
+            // 真出现了说明拦截器配置有变动，记录 warn 便于发现，但不报错——
+            // 退出的语义是"让当前会话失效"，无 token 时前端清除本地即可。
+            log.warn("退出登录时未取到 token（拦截器配置可能有变动）");
+            return;
+        }
+
+        // invalidate 内部会：
+        //   ① 计算 token 剩余有效期作为黑名单 TTL（已过期则直接跳过，不浪费 Redis 空间）
+        //   ② 存 SHA-256 摘要而非 token 原文（Redis 被读取也无法用于伪造）
+        //   ③ Redis 异常时降级为仅记 warn，不抛异常
+        jwtUtil.invalidate(token);
+
+        log.info("退出登录：userId={}", UserContext.getUserIdOrNull());
     }
 }
