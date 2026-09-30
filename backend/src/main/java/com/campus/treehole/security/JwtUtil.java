@@ -4,6 +4,7 @@ import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
 import com.campus.treehole.common.redis.CacheKeys;
 import com.campus.treehole.common.redis.CacheUtil;
+import com.campus.treehole.common.util.MaskUtil;
 import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import io.jsonwebtoken.Jwts;
@@ -17,7 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Duration;
 import java.util.Date;
-import java.util.HexFormat;
 
 /**
  * JWT 工具 —— token 的签发、解析、校验，以及退出登录的黑名单。
@@ -221,9 +221,12 @@ public class JwtUtil {
      *
      * <p><b>为什么存摘要而不是原文</b>：Redis 里的 key 可能被运维或调试工具看到，
      * 存原文等于把可用 token 放在数据库里。SHA-256 摘要不可逆，泄露也无法用于伪造。
+     *
+     * <p>实现复用 {@link MaskUtil#sha256}，与手机号摘要同一套做法
+     * （"敏感值不进 Redis 明文"这条规则的统一落点）。
      */
     private static String digest(String token) {
-        return HexFormat.of().formatHex(sha256(token.getBytes(StandardCharsets.UTF_8)));
+        return MaskUtil.sha256(token);
     }
 
     private static byte[] sha256(byte[] input) {

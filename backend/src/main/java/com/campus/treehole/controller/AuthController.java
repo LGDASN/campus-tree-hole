@@ -1,6 +1,7 @@
 package com.campus.treehole.controller;
 
 import com.campus.treehole.common.result.Result;
+import com.campus.treehole.dto.request.LoginRequest;
 import com.campus.treehole.dto.request.RegisterRequest;
 import com.campus.treehole.dto.response.LoginResponse;
 import com.campus.treehole.service.AuthService;
@@ -56,5 +57,31 @@ public class AuthController {
     @PostMapping("/register")
     public Result<LoginResponse> register(@Valid @RequestBody RegisterRequest request) {
         return Result.success(authService.register(request));
+    }
+
+    /**
+     * 登录 —— {@code POST /auth/login}（3.1.2）。
+     *
+     * <p><b>公开接口</b>：不标 {@code @RequireLogin}。
+     *
+     * <p><b>⭐ 三个错误码都在 Service 层判定，Controller 不做任何分支</b>：
+     * 这样"防账号枚举"的逻辑集中在 {@code AuthServiceImpl.login} 一处，
+     * 不会因为 Controller 里多写一个 if 而漏掉某条路径。
+     */
+    @Operation(summary = "登录",
+            description = """
+                    手机号 + 密码登录，签发 JWT（7 天有效）。
+
+                    **⭐ 防账号枚举**：`10005` 同时覆盖"手机号不存在"与"密码错误"两种情况，
+                    返回的码与文案完全一致，攻击者无法据此判断某个手机号是否注册过。
+
+                    **错误码**：
+                    - `10005` 手机号不存在 / 密码错误（**统一返回，不区分**）
+                    - `10006` 密码正确但账号已被封禁（**校验放在密码之后**，不提前暴露账号状态）
+                    - `10008` 连续失败 5 次，账号锁定 10 分钟（FR-ACC-008）
+                    """)
+    @PostMapping("/login")
+    public Result<LoginResponse> login(@Valid @RequestBody LoginRequest request) {
+        return Result.success(authService.login(request));
     }
 }

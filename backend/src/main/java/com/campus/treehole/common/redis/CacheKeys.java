@@ -46,6 +46,32 @@ public final class CacheKeys {
         return "treehole:rate:regenerate:" + userId;
     }
 
+    // ==================== 登录失败锁定（FR-ACC-008） ====================
+
+    /**
+     * 登录失败次数：treehole:login:fail:{phoneDigest}，值为累计次数，TTL 10 分钟。
+     *
+     * <p><b>⭐ 为什么不直接用手机号做 key</b>：Redis 的 key 会被运维、调试工具、
+     * 监控系统看到（`KEYS treehole:login:*` 一行就能列出所有正在被爆破的手机号）。
+     * 存摘要后，即使 Redis 被读取也拿不到"谁在被爆破"这一信息。
+     *
+     * <p>TTL 设为 10 分钟，与锁定窗口一致 —— 只要用户 10 分钟内不再失败，
+     * 计数自动清零（实现"滑动窗口"式的宽容度，不需要额外清零逻辑）。
+     */
+    public static String loginFail(String phoneDigest) {
+        return "treehole:login:fail:" + phoneDigest;
+    }
+
+    /**
+     * 账号锁定标记：treehole:login:lock:{phoneDigest}，值为 "1"，TTL 10 分钟。
+     *
+     * <p>达到失败阈值后写入，登录时先查它。**到期自动解除**（Redis TTL），
+     * 不需要定时任务或人工解禁 —— 这是选 Redis 而不是数据库存锁定状态的原因。
+     */
+    public static String loginLock(String phoneDigest) {
+        return "treehole:login:lock:" + phoneDigest;
+    }
+
     // ==================== 敏感词热更新 ====================
 
     /** 敏感词库版本号：treehole:word:version，值为 MAX(updated_at)+COUNT(*) */

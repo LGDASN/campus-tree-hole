@@ -1,5 +1,6 @@
 package com.campus.treehole.service;
 
+import com.campus.treehole.dto.request.LoginRequest;
 import com.campus.treehole.dto.request.RegisterRequest;
 import com.campus.treehole.dto.response.LoginResponse;
 
@@ -29,4 +30,30 @@ public interface AuthService {
      *         手机号已注册、学校不在启用列表、未同意公约 → {@code 10001}
      */
     LoginResponse register(RegisterRequest request);
+
+    /**
+     * 登录 —— 对应 {@code POST /auth/login}（3.1.2）。
+     *
+     * <p><b>⭐ 防账号枚举是本方法的核心设计</b>：手机号不存在、密码错误、
+     * 以及"因失败次数过多被锁定"，对<b>未注册手机号</b>一律返回同一个码与文案。
+     *
+     * <p><b>错误码的返回条件（顺序即优先级）</b>：
+     * <table border="1">
+     *   <caption>登录的三个错误码</caption>
+     *   <tr><th>条件</th><th>返回</th><th>为什么</th></tr>
+     *   <tr><td>手机号不存在 或 密码错误</td><td>{@code 10005}</td>
+     *       <td><b>不区分</b>，否则可枚举出哪些手机号已注册</td></tr>
+     *   <tr><td>手机号存在 且 失败次数达阈值</td><td>{@code 10008}</td>
+     *       <td>该号确实存在，告知锁定不会泄露新信息</td></tr>
+     *   <tr><td>手机号存在 且 密码正确 但已被封禁</td><td>{@code 10006}</td>
+     *       <td><b>放在密码校验之后</b>：封禁账号输错密码也只返回 10005，
+     *           不提前暴露"此账号被封"</td></tr>
+     * </table>
+     *
+     * @param request 登录请求
+     * @return 登录态（token / userId / role / school / status）
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10005} 认证失败 · {@code 10008} 失败过多被锁定 · {@code 10006} 账号已封禁
+     */
+    LoginResponse login(LoginRequest request);
 }

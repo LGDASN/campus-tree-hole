@@ -3,7 +3,11 @@ package com.campus.treehole.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
+import com.campus.treehole.common.redis.CacheKeys;
+import com.campus.treehole.common.redis.CacheUtil;
+import com.campus.treehole.common.util.MaskUtil;
 import com.campus.treehole.config.SchoolConfig;
+import com.campus.treehole.dto.request.LoginRequest;
 import com.campus.treehole.dto.request.RegisterRequest;
 import com.campus.treehole.dto.response.LoginResponse;
 import com.campus.treehole.entity.User;
@@ -19,20 +23,30 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.time.Duration;
+import java.time.LocalDateTime;
+
 /**
  * 认证与账号服务实现（《接口文档.md》3.1）。
  *
- * <p><b>当前实现范围</b>：注册 3.1.1。登录 / 退出 / 改密将在后续任务中补充。
+ * <p><b>当前实现范围</b>：注册 3.1.1、登录 3.1.2。退出 / 改密 / 资料将在后续任务中补充。
  */
 @Slf4j
 @Service
 @RequiredArgsConstructor
 public class AuthServiceImpl implements AuthService {
 
+    /** 连续登录失败达此次数即锁定（FR-ACC-008） */
+    private static final int LOGIN_MAX_FAIL = 5;
+
+    /** 锁定时长与失败计数窗口（一致：窗口内不再失败就自动清零） */
+    private static final Duration LOGIN_LOCK_DURATION = Duration.ofMinutes(10);
+
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
     private final SchoolConfig schoolConfig;
+    private final CacheUtil cacheUtil;
 
     /**
      * 注册 —— 对应 {@code POST /auth/register}（3.1.1）。
@@ -93,7 +107,7 @@ public class AuthServiceImpl implements AuthService {
             // 并发重复注册：两个请求同时通过了第 3 步，这里由唯一索引拦住。
             // 对外与第 3 步返回同一个码和同一句文案 ——
             // 用户不应该感知到"我是被 SELECT 拦的还是被索引拦的"。
-            log.warn("并发重复注册被唯一索引拦截：phone={}", maskPhone(phone));
+            log.warn("并发重复注册被唯一索引拦截：phone={}", MaskUtil.maskPhone(phone));
             throw new BizException(ErrorCode.PARAM_ERROR, "该手机号已注册，请直接登录");
         }
 
@@ -102,6 +116,133 @@ public class AuthServiceImpl implements AuthService {
 
         log.info("新用户注册成功：userId={}, school={}", user.getId(), school);
 
+        return buildLoginResponse(user, token);
+    }
+
+    // ==================================================================================
+    //  登录（3.1.2）
+    // ==================================================================================
+
+    /**
+     * 登录 —— 对应 {@code POST /auth/login}（3.1.2）。
+     *
+     * <p><b>⭐ 执行顺序即安全设计，不要重排</b>：
+     * <ol>
+     *   <li><b>查用户</b> —— 只查一次，后续分支都基于它判断</li>
+     *   <li><b>锁定检查（仅当用户存在）</b> —— 用户不存在时<b>不返回锁定码</b>，
+     *       否则攻击者可反复试错、通过"是否被锁"反推手机号是否注册</li>
+     *   <li><b>密码校验</b> —— 失败则累加计数，<b>统一返回 10005</b></li>
+     *   <li><b>封禁校验（在密码校验之后）</b> —— 封禁账号输错密码也只返回 10005，
+     *       不提前暴露"此账号被封"</li>
+     * </ol>
+     *
+     * <p><b>⚠️ 用户不存在时也要走一次 BCrypt 比对</b>：见 {@link #fakePasswordCheck()} 的说明。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public LoginResponse login(LoginRequest request) {
+        String phone = request.getPhone().trim();
+        String phoneDigest = MaskUtil.digestPhone(phone);
+        String failKey = CacheKeys.loginFail(phoneDigest);
+        String lockKey = CacheKeys.loginLock(phoneDigest);
+
+        // ---- 1. 查用户 ----
+        User user = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, phone));
+
+        // ---- 2. 锁定检查（仅当用户确实存在）----
+        if (user != null && cacheUtil.hasKey(lockKey)) {
+            log.warn("账号处于锁定期，拒绝登录：phone={}", MaskUtil.maskPhone(phone));
+            throw new BizException(ErrorCode.ACCOUNT_LOCKED);
+        }
+
+        // ---- 3. 密码校验 ----
+        boolean passwordOk;
+        if (user == null) {
+            // ⭐ 用户不存在时**仍执行一次 BCrypt 比对**，只为让响应耗时与"密码错误"一致。
+            //    否则"未注册"会明显更快返回，攻击者用响应时间即可枚举手机号 ——
+            //    这是时序侧信道（timing side channel），比错误码差异更隐蔽。
+            fakePasswordCheck();
+            passwordOk = false;
+        } else {
+            passwordOk = passwordEncoder.matches(request.getPassword(), user.getPasswordHash());
+        }
+
+        if (!passwordOk) {
+            onLoginFailure(MaskUtil.maskPhone(phone), failKey, lockKey, user != null);
+            // ⭐ 统一返回：手机号不存在与密码错误用同一个码、同一句文案
+            throw new BizException(ErrorCode.LOGIN_FAILED);
+        }
+
+        // ---- 4. 封禁校验（刻意放在密码校验之后）----
+        if (UserStatus.BANNED.getCode().equals(user.getStatus())) {
+            log.warn("封禁账号尝试登录：userId={}", user.getId());
+            throw new BizException(ErrorCode.ACCOUNT_BANNED);
+        }
+
+        // ---- 5. 登录成功：清理失败计数、更新最后登录时间、签发 token ----
+        cacheUtil.delete(failKey);
+        cacheUtil.delete(lockKey);
+
+        User update = new User();
+        update.setId(user.getId());
+        update.setLastLoginAt(LocalDateTime.now());
+        userMapper.updateById(update);
+
+        String token = jwtUtil.generate(user.getId(), user.getRole(), user.getSchool());
+        log.info("登录成功：userId={}, role={}, school={}", user.getId(), user.getRole(), user.getSchool());
+
+        return buildLoginResponse(user, token);
+    }
+
+    /**
+     * 登录失败时的计数与锁定处理（FR-ACC-008）。
+     *
+     * <p><b>⭐ {@code recordFailure} 的含义</b>：只有"该手机号确实注册过"时才累计失败次数。
+     * 未注册的手机号不计数 —— 否则攻击者可以随意填 5 个不存在的号码把它们的计数刷满，
+     * 而这些计数毫无意义（那些号永远不会来登录），只是白白占用 Redis。
+     *
+     * <p><b>Redis 不可用时整体降级</b>：{@code CacheUtil} 内部已 try-catch，
+     * {@code increment} 失败返回 -1，此时不锁定 —— <b>宁可暂时放松防爆破，也不能让登录功能本身不可用</b>
+     * （《开发流程文档.md》5.6 节：Redis 故障不得影响核心链路）。
+     */
+    private void onLoginFailure(String maskedPhone, String failKey, String lockKey, boolean userExists) {
+        if (!userExists) {
+            log.warn("登录失败（手机号未注册）：phone={}", maskedPhone);
+            return;   // 未注册不计数，见方法注释
+        }
+
+        long fails = cacheUtil.increment(failKey, LOGIN_LOCK_DURATION);
+        if (fails == -1) {
+            // Redis 不可用：降级放行，不锁定
+            log.warn("[降级] 登录失败计数不可用（Redis 异常），本次不计数、不锁定");
+            return;
+        }
+
+        log.warn("登录失败：phone={}, 本次为第 {} 次失败", maskedPhone, fails);
+
+        if (fails >= LOGIN_MAX_FAIL) {
+            cacheUtil.set(lockKey, "1", LOGIN_LOCK_DURATION);
+            log.warn("登录失败达 {} 次，账号锁定 {} 分钟", LOGIN_MAX_FAIL, LOGIN_LOCK_DURATION.toMinutes());
+        }
+    }
+
+    /**
+     * 对固定假哈希做一次 BCrypt 比对，用于抹平"用户不存在"的响应时间差。
+     *
+     * <p><b>为什么需要它</b>：BCrypt 单次比对约几十毫秒，而"查不到用户"几乎瞬间返回。
+     * 攻击者只要测量响应时间，就能区分"手机号已注册（走了 BCrypt）"与"未注册（没走）"，
+     * 从而绕过错误码防枚举的设计。<b>增加这一次无用计算，是为了让两种情况的耗时接近。</b>
+     *
+     * <p>该哈希是 {@code "dummy-password-for-timing"} 的 BCrypt 值，与本项目任何真实密码无关，
+     * 仅用于消耗与真实比对相当的计算量。
+     */
+    private void fakePasswordCheck() {
+        passwordEncoder.matches("dummy-password-for-timing",
+                "$2a$10$N9qo8uLOickgx2ZMRZoMyeIjZAgcfl7p92ldGxad68LJZdL17lhWy");
+    }
+
+    /** 组装登录态响应 —— 注册与登录共用，避免两处字段不同步 */
+    private LoginResponse buildLoginResponse(User user, String token) {
         LoginResponse response = new LoginResponse();
         response.setToken(token);
         response.setUserId(user.getId());
@@ -109,18 +250,5 @@ public class AuthServiceImpl implements AuthService {
         response.setSchool(user.getSchool());
         response.setStatus(user.getStatus());
         return response;
-    }
-
-    /**
-     * 手机号脱敏，仅用于日志。
-     *
-     * <p>日志也是会泄露的（运维能看、可能被采集），因此手机号进日志一律脱敏。
-     * 完整实现见 {@code MaskUtil}（阶段二补齐后由那里统一提供）。
-     */
-    private String maskPhone(String phone) {
-        if (phone == null || phone.length() < 7) {
-            return "***";
-        }
-        return phone.substring(0, 3) + "****" + phone.substring(phone.length() - 4);
     }
 }
