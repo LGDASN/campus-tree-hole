@@ -1,7 +1,9 @@
 package com.campus.treehole.controller;
 
+import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.common.result.Result;
 import com.campus.treehole.dto.request.ChangePasswordRequest;
+import com.campus.treehole.dto.response.MyPostItemResponse;
 import com.campus.treehole.dto.response.UserInfoResponse;
 import com.campus.treehole.security.annotation.RequireLogin;
 import com.campus.treehole.service.UserService;
@@ -14,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -84,5 +87,35 @@ public class UserController {
     public Result<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
         userService.changePassword(request);
         return Result.success();
+    }
+
+    /**
+     * 我的树洞 —— {@code GET /user/posts}（3.1.6）。
+     *
+     * <p><b>⭐ 作者能看到自己的全部内容</b>（含待审、已屏蔽、仅自己可见）——
+     * 否则用户会认为帖子凭空消失。但**不返回已删除（软删）的**。
+     *
+     * <p><b>游标分页</b>：`cursor` 传上一页返回的 `nextCursor`；
+     * 首页不传。`size` 默认 10、最大 20（与接口文档 1.1 节一致）。
+     */
+    @Operation(summary = "我的树洞",
+            description = """
+                    分页查询当前用户发布过的所有帖子，**含待审 / 仅自己可见 / 已屏蔽**的 ——
+                    作者本人可见自己的全部内容（否则用户会以为帖子凭空消失）。
+
+                    **与首页列表的关键差异**：本接口会返回 `pending` / `blocked` 等非公开状态，
+                    前端需对 `blocked` 配合处置理由展示说明。
+
+                    **游标分页**：`cursor` 传上一页的 `nextCursor`，首页不传；`size` 默认 10、最大 20。
+
+                    **返回 `displayName` 而非 `userId`**：即使是自己的列表也展示匿名昵称，
+                    保持全站呈现口径一致。
+                    """)
+    @GetMapping("/posts")
+    public Result<CursorResult<MyPostItemResponse>> myPosts(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(required = false) Integer size) {
+        return Result.success(userService.getMyPosts(status, cursor, size));
     }
 }

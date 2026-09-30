@@ -3,17 +3,21 @@ package com.campus.treehole.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
+import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.common.util.MaskUtil;
 import com.campus.treehole.dto.request.ChangePasswordRequest;
+import com.campus.treehole.dto.response.MyPostItemResponse;
 import com.campus.treehole.dto.response.UserInfoResponse;
 import com.campus.treehole.entity.AnonymousIdentity;
 import com.campus.treehole.entity.Comment;
 import com.campus.treehole.entity.LikeRecord;
 import com.campus.treehole.entity.Post;
+import com.campus.treehole.entity.PostImage;
 import com.campus.treehole.entity.User;
 import com.campus.treehole.mapper.AnonymousIdentityMapper;
 import com.campus.treehole.mapper.CommentMapper;
 import com.campus.treehole.mapper.LikeRecordMapper;
+import com.campus.treehole.mapper.PostImageMapper;
 import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.mapper.UserMapper;
 import com.campus.treehole.security.UserContext;
@@ -25,6 +29,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 用户个人中心服务实现（《接口文档.md》3.1 的 {@code /user/*} 部分）。
@@ -39,6 +45,7 @@ public class UserServiceImpl implements UserService {
     private final UserMapper userMapper;
     private final AnonymousIdentityMapper identityMapper;
     private final PostMapper postMapper;
+    private final PostImageMapper postImageMapper;
     private final CommentMapper commentMapper;
     private final LikeRecordMapper likeRecordMapper;
     private final PasswordEncoder passwordEncoder;
@@ -203,5 +210,154 @@ public class UserServiceImpl implements UserService {
         userMapper.updateById(update);
 
         log.info("修改密码成功：userId={}（不强制下线，现有 token 在有效期内继续可用）", userId);
+    }
+
+    // ==================================================================================
+    //  我的树洞（3.1.6）
+    // ==================================================================================
+
+    /** 每页条数上限（与《接口文档.md》1.1 节"默认 10，最大 20"一致） */
+    private static final int MAX_PAGE_SIZE = 20;
+    private static final int DEFAULT_PAGE_SIZE = 10;
+
+    /**
+     * 我的树洞 —— 对应 {@code GET /user/posts}（3.1.6）。
+     *
+     * <p><b>执行步骤</b>：
+     * <ol>
+     *   <li>查我的全部贴抛身份（{@code post_id IS NOT NULL}）——
+     *       <b>与 3.1.4 的 postCount 用完全相同的条件</b>，保证计数与列表一致</li>
+     *   <li>按身份 ID 查帖子（可选状态筛选 + 游标分页）</li>
+     *   <li>批量取匿名昵称（一次查完，避免 N+1）</li>
+     * </ol>
+     *
+     * <p><b>⭐ 为什么第 3 步要"批量"而不是在循环里查</b>：
+     * 一页 10 条帖子若逐个查昵称，就是 10 次数据库往返。
+     * 批量查一次（{@code IN (...)}）—— <b>N+1 查询是最常见的性能问题</b>，
+     * 在列表接口里尤其要避免。
+     */
+    @Override
+    public CursorResult<MyPostItemResponse> getMyPosts(String status, Long cursor, Integer size) {
+        Long userId = UserContext.requireUserId();
+
+        int pageSize = normalizeSize(size);
+
+        // ---- 1. 第一步查询：我的贴抛身份 ----
+        List<Long> identityIds = identityMapper.selectList(
+                        new LambdaQueryWrapper<AnonymousIdentity>()
+                                .select(AnonymousIdentity::getId)
+                                .eq(AnonymousIdentity::getUserId, userId)
+                                .isNotNull(AnonymousIdentity::getPostId))
+                .stream()
+                .map(AnonymousIdentity::getId)
+                .toList();
+
+        if (identityIds.isEmpty()) {
+            // 没有任何帖子时直接返回空，不再查库（新用户常见路径）
+            return CursorResult.empty();
+        }
+
+        // ---- 2. 第二步查询：按身份查帖子 ----
+        //
+        // ⚠️ 这里刻意**不写 LIMIT**，也不用 subList 手工截断：
+        //    CursorResult.of() 的契约是"接收未截断的完整列表（已多取一条）"，
+        //    由它统一负责截断、算 hasMore、生成 nextCursor。
+        //    早期版本在这里加了 last("LIMIT size+1") 又手工截断，
+        //    与 CursorResult.of 内部逻辑重复，导致"取了 size+1 条、又被截回 size 条"，
+        //    分页在第 1 页就把 hasMore 判成 false —— 只能翻一页。
+        //    （本接口的查询已用 WHERE 限定到单个用户，结果集天然很小，不依赖 LIMIT 兜底。）
+        LambdaQueryWrapper<Post> wrapper = new LambdaQueryWrapper<Post>()
+                .in(Post::getAnonymousIdentityId, identityIds)
+                .orderByDesc(Post::getId);
+
+        if (status != null && !status.isBlank()) {
+            wrapper.eq(Post::getStatus, status.trim());
+        }
+        if (cursor != null) {
+            // 游标分页：取比游标更早的（ID 更小的）记录
+            wrapper.lt(Post::getId, cursor);
+        }
+
+        // 多取一条用于判断 hasMore（CursorResult.of 会把它截掉）
+        List<Post> posts = postMapper.selectList(wrapper);
+        if (posts.isEmpty()) {
+            return CursorResult.empty();
+        }
+
+        // ---- 3. 批量取匿名昵称与图片数（避免 N+1）----
+        //
+        // 先按 size 截出"本页 + 多取的那条"用于批量查询（IN 条件只需覆盖要展示的条目），
+        // 再把**未截断**的完整列表交给 CursorResult.of 统一处理。
+        List<Post> fetchScope = posts.subList(0, Math.min(posts.size(), pageSize + 1));
+        Map<Long, String> nameByIdentity = loadDisplayNames(fetchScope);
+        Map<Long, Integer> imageCountByPost = loadImageCounts(fetchScope);
+
+        List<MyPostItemResponse> all = posts.stream()
+                .map(p -> toItem(p, nameByIdentity, imageCountByPost))
+                .toList();
+
+        // ⭐ 契约要求：传"未截断的完整列表"给 of()，由它负责截断、算 hasMore、生成 nextCursor。
+        //    不要传已截断的列表 —— 那样 hasMore 永远为 false，只能翻一页。
+        return CursorResult.of(all, pageSize, MyPostItemResponse::getPostId);
+    }
+
+    /** 归一化每页条数：防止前端传 0 / 负数 / 超大值把库拖垮 */
+    private int normalizeSize(Integer size) {
+        if (size == null || size <= 0) {
+            return DEFAULT_PAGE_SIZE;
+        }
+        return Math.min(size, MAX_PAGE_SIZE);
+    }
+
+    /**
+     * 批量取匿名昵称。
+     *
+     * <p><b>只查 id 与 displayName 两列</b>（{@code select} 限定列）——
+     * {@code anonymous_identity} 表里有 {@code user_id}，是全项目最敏感的字段。
+     * 即使这个 Map 只在方法内部流转，也<b>不把它查进内存</b>，
+     * 从源头上消除"不小心把它传递出去"的可能。
+     */
+    private Map<Long, String> loadDisplayNames(List<Post> posts) {
+        List<Long> ids = posts.stream().map(Post::getAnonymousIdentityId).distinct().toList();
+        return identityMapper.selectList(new LambdaQueryWrapper<AnonymousIdentity>()
+                        .select(AnonymousIdentity::getId, AnonymousIdentity::getDisplayName)
+                        .in(AnonymousIdentity::getId, ids))
+                .stream()
+                .collect(Collectors.toMap(AnonymousIdentity::getId, AnonymousIdentity::getDisplayName,
+                        (a, b) -> a));
+    }
+
+    /**
+     * 批量取每个帖子的图片数量。
+     *
+     * <p>列表页只需知道"有几张图"来决定是否渲染九宫格，不需要每张图的 URL ——
+     * 因此这里只取 {@code post_id} 一列做分组计数，而不是查出全部图片记录。
+     */
+    private Map<Long, Integer> loadImageCounts(List<Post> posts) {
+        List<Long> postIds = posts.stream().map(Post::getId).toList();
+        return postImageMapper.selectList(new LambdaQueryWrapper<PostImage>()
+                        .select(PostImage::getPostId)
+                        .in(PostImage::getPostId, postIds))
+                .stream()
+                .collect(Collectors.groupingBy(PostImage::getPostId,
+                        Collectors.summingInt(x -> 1)));
+    }
+
+    /** 组装列表项 */
+    private MyPostItemResponse toItem(Post p, Map<Long, String> nameByIdentity,
+                                      Map<Long, Integer> imageCountByPost) {
+        MyPostItemResponse item = new MyPostItemResponse();
+        item.setPostId(p.getId());
+        item.setDisplayName(nameByIdentity.getOrDefault(p.getAnonymousIdentityId(), "匿名用户"));
+        item.setContent(p.getContent());
+        item.setEmotionTag(p.getEmotionTag());
+        item.setStatus(p.getStatus());
+        item.setImageCount(imageCountByPost.getOrDefault(p.getId(), 0));
+        item.setLikeCount(p.getLikeCount());
+        item.setCommentCount(p.getCommentCount());
+        item.setFavoriteCount(p.getFavoriteCount());
+        item.setDestroyAt(p.getDestroyAt());
+        item.setCreatedAt(p.getCreatedAt());
+        return item;
     }
 }

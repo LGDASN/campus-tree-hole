@@ -1,6 +1,8 @@
 package com.campus.treehole.service;
 
+import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.ChangePasswordRequest;
+import com.campus.treehole.dto.response.MyPostItemResponse;
 import com.campus.treehole.dto.response.UserInfoResponse;
 
 /**
@@ -45,4 +47,28 @@ public interface UserService {
      *         {@code 10002} 未登录 · {@code 10004} 用户已不存在
      */
     void changePassword(ChangePasswordRequest request);
+
+    /**
+     * 我的树洞 —— 对应 {@code GET /user/posts}（3.1.6）。
+     *
+     * <p><b>⭐ 为什么必须两步查询</b>：{@code post} 表没有 {@code user_id}，
+     * 只存 {@code anonymous_identity_id}（《数据库设计.md》第五章第 1 条）。
+     * 所以要先查身份、再查帖子。<b>刻意不写 JOIN</b> ——
+     * 两步查询让"身份表被访问"这件事在代码里显式可见，便于后续审计
+     * "谁在什么场景读了身份表"。多一次查询换来的可审计性，对本项目是划算的。
+     *
+     * <p><b>⭐ 作者能看到自己的全部内容</b>：包括 {@code pending}（待审）与
+     * {@code blocked}（已屏蔽）。否则用户会认为"我的帖子凭空消失了"，
+     * 反而引发申诉与投诉。
+     *
+     * <p><b>⚠️ 过滤条件必须与 3.1.4 的 {@code postCount} 完全一致</b>
+     * （同样要 {@code post_id IS NOT NULL}），否则会出现
+     * "计数显示 3 条、点进去只有 2 条"这类用户一眼就能发现的问题。
+     *
+     * @param status 按状态筛选（{@code PostStatus} 的 code）；为 null 表示返回全部
+     * @param cursor 游标（上一页最后一条的帖子 ID）；首页传 null
+     * @param size   每页条数
+     * @return 游标分页结果
+     */
+    CursorResult<MyPostItemResponse> getMyPosts(String status, Long cursor, Integer size);
 }
