@@ -2,7 +2,6 @@ package com.campus.treehole.dto.request;
 
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
-import com.campus.treehole.common.validation.NullOrPattern;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -10,11 +9,15 @@ import lombok.Data;
 /**
  * 注册请求 —— 对应 {@code POST /auth/register}（《接口文档.md》3.1.1）。
  *
- * <p><b>⭐ 本类对文档的一处修正：增加了 {@link #password} 字段。</b>
- * 原接口文档的请求体只有 phone / code / school / agreed，但
- * FR-ACC-002 要求"<b>密码</b>登录"，而登录接口确实收 password ——
- * 注册时没有 password，这个账号的密码就无从产生。
- * 已与项目负责人确认：<b>注册时一并设置密码</b>，验证码作为凭证校验保留。
+ * <p><b>⭐ 本类相对接口文档早期版本的两处调整（均已同步回文档）</b>：
+ * <ol>
+ *   <li><b>新增 {@link #password}</b> —— 原文档只有 phone / code / school / agreed，
+ *       但登录接口（3.1.2）要求密码，注册时不设密码则账号密码无从产生</li>
+ *   <li><b>移除 {@code code}（短信验证码）</b> —— 短信服务商需<b>企业主体</b>才能申请
+ *       （模板还要备案），本项目为学生个人身份，该链路走不通。
+ *       与其留一个永远不生效的字段，不如去掉：
+ *       注册 = 手机号 + 密码 + 学校 + 勾选公约，<b>靠密码强度 + 后续的登录失败锁定防刷</b></li>
+ * </ol>
  *
  * <p><b>⭐ 校验分层（前后端都要做，但服务端是最终防线）</b>：
  * <ul>
@@ -46,27 +49,6 @@ public class RegisterRequest {
     @Pattern(regexp = "^(?=.*[A-Za-z])(?=.*\\d)\\S{8,20}$",
             message = "密码必须同时包含字母和数字")
     private String password;
-
-    /**
-     * 短信验证码（6 位数字）。
-     *
-     * <p><b>⭐ 本字段可选：不传 / {@code null} / 空串 / 纯空白 均合法；一旦有值就必须是 6 位数字。</b>
-     *
-     * <p><b>⚠️ 当前版本不校验其内容与时效</b>，原因：项目尚无「发送验证码」接口、
-     * 无验证码存储、未申请短信服务商（见《开发流程文档.md》阶段二说明）。
-     * 保留字段与格式校验是为了<b>接口契约稳定</b>——前端按最终形态对接，将来补齐时无需改动前端。
-     *
-     * <p>补做时需要：① 新增发送验证码接口；② 验证码存 Redis（5 分钟 TTL）；
-     * ③ 校验错误 5 次锁定 10 分钟（FR-ACC-001）。
-     *
-     * <p><b>为什么用 {@link NullOrPattern} 而不是 {@code @Pattern}</b>：
-     * {@code @Pattern} 只对 {@code null} 放行，对<b>空字符串会执行正则</b> ——
-     * 而前端表单把未填字段序列化成 {@code ""} 是常态，
-     * 会被误报为"验证码为 6 位数字"（本项目实测踩到过）。
-     * {@code NullOrPattern} 把 null 与空白一并视为"未提供"。
-     */
-    @NullOrPattern(regexp = "^\\d{6}$", message = "验证码为 6 位数字")
-    private String code;
 
     /** 学校名称：须在系统已启用学校列表中（决定内容可见范围，BR-002 / FR-ACC-003） */
     @NotBlank(message = "请选择学校")

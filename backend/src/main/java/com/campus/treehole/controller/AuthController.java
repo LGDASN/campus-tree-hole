@@ -47,13 +47,11 @@ public class AuthController {
             description = """
                     手机号 + 密码 + 学校注册，注册即登录（直接返回 token）。
 
-                    **注意**：请求体中的 `password` 字段为项目实现时对原接口文档的补充 ——
-                    原文档只列了 phone/code/school/agreed，但登录接口要求密码，
-                    故注册时必须一并设置（详见《接口文档.md》3.1.1 的设计思路）。
+                    **注意**：请求体的 `password` 字段是对原接口文档的补充（原文档只列了
+                    phone/code/school/agreed），并已**移除短信验证码 `code`** ——
+                    短信服务商需企业主体才能申请，本项目为学生个人身份，该链路不可用。
 
                     **`agreed` 必须显式传 `true`**（BR-004：公约不得默认勾选）。
-
-                    **`code`（短信验证码）当前版本暂不校验**，字段保留以备后续接入。
                     """)
     @PostMapping("/register")
     public Result<LoginResponse> register(@Valid @RequestBody RegisterRequest request) {

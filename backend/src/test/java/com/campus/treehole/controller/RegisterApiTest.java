@@ -92,7 +92,7 @@ class RegisterApiTest {
     @Test
     @DisplayName("注册成功：返回 token 与身份信息，且密码以 BCrypt 存储")
     void registerSuccess() throws Exception {
-        JsonNode res = postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, true, null));
+        JsonNode res = postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, true));
 
         assertEquals(0, res.path("code").asInt(), "应返回成功码 0，实际响应：" + res);
         JsonNode data = res.path("data");
@@ -138,7 +138,7 @@ class RegisterApiTest {
     @DisplayName("注册是公开接口：匿名访问即可成功（不需要 token）")
     void registerIsPublic() throws Exception {
         // 不携带 Authorization 头，应能正常注册 —— 验证 WebConfig 未误拦截本接口
-        JsonNode res = postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, true, null));
+        JsonNode res = postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, true));
         assertEquals(0, res.path("code").asInt(),
                 "注册是公开接口，未登录也应可访问；若返回 10002 说明被拦截器误拦：" + res);
         System.out.println("[register] ✅ 公开接口验证通过：无 token 也能注册");
@@ -147,11 +147,11 @@ class RegisterApiTest {
     @Test
     @DisplayName("同一密码两次注册产生不同哈希（BCrypt 加盐生效）")
     void bcryptSaltMakesHashesDiffer() throws Exception {
-        postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, true, null));
+        postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, true));
         User u1 = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, NEW_PHONE));
 
         String phone2 = "13912345679";
-        postJson(registerBody(phone2, NEW_PASSWORD, SCHOOL, true, null));
+        postJson(registerBody(phone2, NEW_PASSWORD, SCHOOL, true));
         User u2 = userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, phone2));
 
         assertNotEquals(u1.getPasswordHash(), u2.getPasswordHash(),
@@ -168,10 +168,10 @@ class RegisterApiTest {
     @Test
     @DisplayName("手机号已注册被拒（10001）")
     void duplicatePhoneRejected() throws Exception {
-        assertEquals(0, postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, true, null)).path("code").asInt(),
+        assertEquals(0, postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, true)).path("code").asInt(),
                 "首次注册应成功");
 
-        JsonNode second = postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, true, null));
+        JsonNode second = postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, true));
         assertEquals(10001, second.path("code").asInt(), "重复注册应返回 10001");
         assertTrue(second.path("message").asText().contains("已注册"),
                 "提示应说明已注册，实际：" + second.path("message").asText());
@@ -187,7 +187,7 @@ class RegisterApiTest {
     @Test
     @DisplayName("school 不在启用列表被拒（10001）")
     void schoolNotAllowedRejected() throws Exception {
-        JsonNode res = postJson(registerBody(NEW_PHONE, NEW_PASSWORD, "某野鸡大学", true, null));
+        JsonNode res = postJson(registerBody(NEW_PHONE, NEW_PASSWORD, "某野鸡大学", true));
         assertEquals(10001, res.path("code").asInt(),
                 "未启用学校应被拒 —— 否则内容围墙形同虚设（可随意跨校）");
         assertNull(userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, NEW_PHONE)),
@@ -199,13 +199,13 @@ class RegisterApiTest {
     @DisplayName("agreed 不为 true 被拒（BR-004：不得默认勾选）")
     void agreedMustBeTrue() throws Exception {
         // 显式传 false
-        JsonNode resFalse = postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, false, null));
+        JsonNode resFalse = postJson(registerBody(NEW_PHONE, NEW_PASSWORD, SCHOOL, false));
         assertEquals(10001, resFalse.path("code").asInt(), "agreed=false 应被拒");
         assertTrue(resFalse.path("message").asText().contains("同意"),
                 "提示应引导用户同意公约，实际：" + resFalse.path("message").asText());
 
         // 缺省不传（模拟前端忘记带上，或试图绕过）
-        JsonNode resMissing = postJson(registerBody("13900000099", NEW_PASSWORD, SCHOOL, null, null));
+        JsonNode resMissing = postJson(registerBody("13900000099", NEW_PASSWORD, SCHOOL, null));
         assertEquals(10001, resMissing.path("code").asInt(),
                 "agreed 缺省也必须被拒 —— 否则等于默认同意（BR-004 的核心）");
 
@@ -235,11 +235,11 @@ class RegisterApiTest {
         int i = 0;
 
         // ---- 手机号格式非法（3 例；号码本身非法，不占池）----
-        assertEquals(10001, postJson(registerBody("12345", NEW_PASSWORD, SCHOOL, true, null)).path("code").asInt(),
+        assertEquals(10001, postJson(registerBody("12345", NEW_PASSWORD, SCHOOL, true)).path("code").asInt(),
                 "手机号位数不足应被拒");
-        assertEquals(10001, postJson(registerBody("23812345678", NEW_PASSWORD, SCHOOL, true, null)).path("code").asInt(),
+        assertEquals(10001, postJson(registerBody("23812345678", NEW_PASSWORD, SCHOOL, true)).path("code").asInt(),
                 "手机号不以 1[3-9] 开头应被拒");
-        assertEquals(10001, postJson(registerBody(null, NEW_PASSWORD, SCHOOL, true, null)).path("code").asInt(),
+        assertEquals(10001, postJson(registerBody(null, NEW_PASSWORD, SCHOOL, true)).path("code").asInt(),
                 "手机号缺失应被拒");
 
         // ---- 密码强度不足（4 例）----
@@ -258,7 +258,7 @@ class RegisterApiTest {
         for (int k = 0; k < badPwds.length; k++) {
             String p = phonePool.get(i++);
             shouldFail.add(p);                       // ⭐ 显式登记：这条应当失败
-            JsonNode r = postJson(registerBody(p, badPwds[k], SCHOOL, true, null));
+            JsonNode r = postJson(registerBody(p, badPwds[k], SCHOOL, true));
             assertEquals(10001, r.path("code").asInt(),
                     "密码" + badDesc[k] + "应被拒，实际 code=" + r.path("code").asInt()
                             + " msg=" + r.path("message").asText());
@@ -267,23 +267,17 @@ class RegisterApiTest {
         // ---- 学校缺失（1 例）----
         String schoolPhone = phonePool.get(i++);
         shouldFail.add(schoolPhone);
-        assertEquals(10001, postJson(registerBody(schoolPhone, NEW_PASSWORD, "", true, null)).path("code").asInt(),
+        assertEquals(10001, postJson(registerBody(schoolPhone, NEW_PASSWORD, "", true)).path("code").asInt(),
                 "学校为空应被拒");
-
-        // ---- 验证码格式（1 例）----
-        String codePhone = phonePool.get(i++);
-        shouldFail.add(codePhone);
-        assertEquals(10001, postJson(registerBody(codePhone, NEW_PASSWORD, SCHOOL, true, "abc")).path("code").asInt(),
-                "验证码非 6 位数字应被格式校验拦截");
 
         // ---- 边界：恰好 8 位与恰好 20 位都应被**接受**（不登记进 shouldFail）----
         String pw8  = "a1" + "b".repeat(6);
         String pw20 = "a1" + "b".repeat(18);
         assertEquals(8, pw8.length());
         assertEquals(20, pw20.length());
-        assertEquals(0, postJson(registerBody(phonePool.get(i++), pw8, SCHOOL, true, null)).path("code").asInt(),
+        assertEquals(0, postJson(registerBody(phonePool.get(i++), pw8, SCHOOL, true)).path("code").asInt(),
                 "恰好 8 位应被接受（下边界）");
-        assertEquals(0, postJson(registerBody(phonePool.get(i++), pw20, SCHOOL, true, null)).path("code").asInt(),
+        assertEquals(0, postJson(registerBody(phonePool.get(i++), pw20, SCHOOL, true)).path("code").asInt(),
                 "恰好 20 位应被接受（上边界）");
 
         // ⭐ 只检查显式登记过的"应当失败"的手机号没有落库
@@ -291,20 +285,19 @@ class RegisterApiTest {
             assertNull(userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, p)),
                     "格式校验失败不得落库：" + p);
         }
-        System.out.println("[register] ✅ @Valid 生效：手机号(3) + 密码(4) + 学校(1) + 验证码(1) "
-                + "共 9 种格式非法情形全部被拒且未落库（校验了 " + shouldFail.size()
+        System.out.println("[register] ✅ @Valid 生效：手机号(3) + 密码(4) + 学校(1) "
+                + "共 8 种格式非法情形全部被拒且未落库（校验了 " + shouldFail.size()
                 + " 个号码）；边界 8/20 位均被接受");
     }
 
     /** 构造注册请求体（所有字段均可独立指定，null 表示不放入 JSON） */
-    private String registerBody(String phone, String password, String school, Boolean agreed, String code)
+    private String registerBody(String phone, String password, String school, Boolean agreed)
             throws Exception {
         java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
         if (phone != null)    { m.put("phone", phone); }
         if (password != null) { m.put("password", password); }
         if (school != null)   { m.put("school", school); }
         if (agreed != null)   { m.put("agreed", agreed); }
-        if (code != null)     { m.put("code", code); }
         return objectMapper.writeValueAsString(m);
     }
 
@@ -342,7 +335,7 @@ class RegisterApiTest {
     @DisplayName("用 seed 里已存在的手机号注册被拒（uk_phone 与种子数据一致）")
     void seedPhoneRejected() throws Exception {
         // seed 里 13800000001 是管理员账号
-        JsonNode res = postJson(registerBody("13800000001", NEW_PASSWORD, SCHOOL, true, null));
+        JsonNode res = postJson(registerBody("13800000001", NEW_PASSWORD, SCHOOL, true));
         assertEquals(10001, res.path("code").asInt(), "seed 已占用的手机号应被拒");
         System.out.println("[register] ✅ 与 seed 数据一致性验证通过（13800000001 已注册）");
     }

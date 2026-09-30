@@ -23,19 +23,18 @@ import java.lang.annotation.Target;
  *   <tr><td>{@code @NotBlank}</td><td>❌ 拒绝</td><td>❌ 拒绝</td><td>不适合（那是必填）</td></tr>
  * </table>
  *
- * <p>本项目就踩过这个坑：注册接口的 {@code code}（短信验证码）标注"暂不校验、可缺省"，
- * 但前端传 {@code "code": ""} 时被 {@code @Pattern} 拒绝，返回
- * "验证码为 6 位数字" —— <b>提示还误导了用户</b>（他明明没填）。
+ * <p>本项目实测踩过这个坑：某个可选字段前端传了空串，被 {@code @Pattern} 拒绝，
+ * 返回的却是"格式不正确" —— 用户明明没填，却被告知格式错了。
  *
  * <p><b>用法</b>：
  * <pre>{@code
- * @NullOrPattern(regexp = "^\\d{6}$", message = "验证码为 6 位数字")
- * private String code;
+ * @NullOrPattern(regexp = "^1[3-9]\\d{9}$", message = "联系电话格式不正确")
+ * private String contactPhone;   // 可不填；填了必须是合法手机号
  * }</pre>
  * 语义：不传 / {@code null} / 空串 / 纯空白 → 合法；传了实际内容 → 必须匹配正则。
  *
  * <p><b>何时该用它</b>：字段本身可选，但填了就不能乱填。典型场景：
- * 验证码、补充说明、备注、可选的联系方式等。
+ * 可选的联系方式、补充说明、备注、外部链接等<b>由调用方决定是否提供的字段</b>。
  * <b>必填字段不要用它</b> —— 那时应该用 {@code @NotBlank} + {@code @Pattern} 组合。
  */
 @Documented

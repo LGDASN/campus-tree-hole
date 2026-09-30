@@ -11,7 +11,7 @@ import lombok.Getter;
  * <p>示例：
  * <pre>{@code
  * throw new BizException(ErrorCode.LOGIN_FAILED);
- * throw new BizException(ErrorCode.PARAM_ERROR, "验证码错误或已过期");
+ * throw new BizException(ErrorCode.PARAM_ERROR, "该手机号已注册，请直接登录");
  * }</pre>
  */
 @Getter
