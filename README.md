@@ -72,6 +72,13 @@
 
 不部署服务器、不打镜像 —— 答辩用本机演示，**断网可完整跑**（AI 除外，具备降级路径）。
 
+**前置：先启动 MySQL 与 Redis**（管理员命令行）。注意 MySQL 服务若为"手动"启动类型，重启电脑后不会自启：
+
+```bash
+net start MySQL80
+net start Redis
+```
+
 ```bash
 # 后端
 cd backend && mvn spring-boot:run          # 首次启动自动执行 schema.sql + seed.sql
@@ -80,8 +87,34 @@ cd backend && mvn spring-boot:run          # 首次启动自动执行 schema.sql
 cd frontend && npm install && npm run dev  # 访问 http://localhost:5173
 
 # 接口文档
-http://localhost:8080/doc.html             # Knife4j
+http://localhost:8080/api/v1/doc.html      # Knife4j（注意带 context-path）
+# 健康检查
+http://localhost:8080/api/v1/health        # 探活 MySQL 与 Redis，并返回表数量
 ```
+
+### 演示账号（由 `seed.sql` 自动创建）
+
+| 角色 | 手机号 | 密码 | 能做什么 |
+|------|--------|------|---------|
+| 管理员 | `13800000001` | `admin123` | 全部管理端：用户管理、词库、参数、AI 配置 |
+| 审核员 | `13800000002` | `admin123` | 审核队列与处置（⭐ **看不到发帖人真实身份**） |
+| 普通用户 | `13800000003` | `test1234` | 发帖、评论、点赞、举报 |
+
+> 注册新账号需：手机号 + 密码（8-20 位含字母数字）+ 从学校列表选「演示大学」+ 勾选社区公约。
+>
+> ⚠️ 演示账号密码仅用于本地开发与答辩，**上线前必须修改**。
+
+### 本机私有配置
+
+JWT 密钥与 AI Key 放 `backend/src/main/resources/application-local.yml`（**已被 `.gitignore` 排除**）。
+首次使用从模板复制：
+
+```bash
+cd backend/src/main/resources
+cp application-local.yml.example application-local.yml   # 然后填入真实值
+```
+
+该文件由 `application.yml` 的 `spring.profiles.active: dev,local` **自动加载**，无需额外命令行参数。
 
 ## 项目成员
 
