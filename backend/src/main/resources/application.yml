@@ -9,7 +9,11 @@ spring:
   application:
     name: campus-tree-hole
   profiles:
-    active: dev                     # 默认开发环境；本机私有配置放 application-local.yml
+    # dev = 全组共享的开发配置；local = 本机私有配置（JWT 密钥、AI Key）
+    # ⭐ 默认同时激活 local：若本机没有 application-local.yml，Spring 会静默忽略，
+    #    对没建该文件的队友无任何影响；建了的成员则无需额外加命令行参数即可生效。
+    #    这样避免了"填了 local 配置却忘记加 profile 参数、导致 Key 读不到"的坑。
+    active: dev,local
   servlet:
     multipart:
       max-file-size: 10MB           # 单张图片上限（FR-POST-002）
@@ -46,12 +50,23 @@ treehole:
     secret: ${TREEHOLE_JWT_SECRET:}
     expire-days: 7                  # 与《接口文档.md》1.1 节一致
   ai:
-    # AI 配置默认关闭，等申请到 Key 再在 application-local.yml 打开
+    # ⭐ AI 统一走 DeepSeek（OpenAI 兼容接口），一个模型同时做内容识别与暖心回复。
+    #   base-url / model 为默认值，可在 application-local.yml 覆盖；api-key 绝不写进仓库。
+    provider: deepseek
+    base-url: https://api.deepseek.com
+    api-key: ${DEEPSEEK_API_KEY:}       # 环境变量或 application-local.yml（该文件已被 .gitignore 排除）
+    # ⚠️ 模型名用 deepseek-flash（不要写 deepseek-v4-flash，那是已下线的旧名）
+    model: deepseek-flash
+    # ⭐ 思考模式必须关：DeepSeek 默认 enabled，开着会让"5 秒超时"必然触发（详见 AiProperties 注释）
+    thinking-enabled: false
+    # 以下开关默认关闭，申请到 Key 后在 application-local.yml 打开
     audit-enabled: false
     audit-threshold: 0.7
     audit-timeout-ms: 5000
+    audit-max-tokens: 512
     reply-enabled: false
     reply-timeout-ms: 8000
+    reply-max-tokens: 256
     reply-daily-limit: 200
   word-filter:
     # 词库版本比对间隔（秒），用于热更新（FR-WORD-003）
