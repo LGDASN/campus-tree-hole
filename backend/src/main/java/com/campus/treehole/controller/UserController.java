@@ -1,14 +1,18 @@
 package com.campus.treehole.controller;
 
 import com.campus.treehole.common.result.Result;
+import com.campus.treehole.dto.request.ChangePasswordRequest;
 import com.campus.treehole.dto.response.UserInfoResponse;
 import com.campus.treehole.security.annotation.RequireLogin;
 import com.campus.treehole.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -52,5 +56,33 @@ public class UserController {
     @GetMapping("/me")
     public Result<UserInfoResponse> me() {
         return Result.success(userService.getCurrentUser());
+    }
+
+    /**
+     * 修改密码 —— {@code PUT /user/password}（3.1.5）。
+     *
+     * <p><b>⭐ 必须验证原密码</b>：否则任何拿到有效 token 的人都能改密并永久占据账号。
+     *
+     * <p><b>⚠️ 改密后不强制下线</b>（本项目明确取舍）：JWT 无状态，
+     * 强制下线需维护"用户级 token 版本号"，成本与收益不成比例。
+     * 前端改密成功后应提示"密码已更新"，无需强制重新登录。
+     */
+    @Operation(summary = "修改密码",
+            description = """
+                    修改当前用户密码，**需验证原密码**。
+
+                    **新密码强度与注册一致**：8-20 位，须同时包含字母与数字。
+
+                    **错误码**：
+                    - `10005` 原密码错误
+                    - `10001` 新密码强度不足 / 新密码与原密码相同
+
+                    **⚠️ 改密后现有 token 不会失效**（本项目明确取舍，非遗漏）：
+                    JWT 无状态，强制下线需维护用户级 token 版本号，成本与收益不成比例。
+                    """)
+    @PutMapping("/password")
+    public Result<Void> changePassword(@Valid @RequestBody ChangePasswordRequest request) {
+        userService.changePassword(request);
+        return Result.success();
     }
 }

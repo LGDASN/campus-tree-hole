@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
 import com.campus.treehole.common.util.MaskUtil;
+import com.campus.treehole.dto.request.ChangePasswordRequest;
 import com.campus.treehole.dto.response.UserInfoResponse;
 import com.campus.treehole.entity.AnonymousIdentity;
 import com.campus.treehole.entity.Comment;
@@ -19,7 +20,9 @@ import com.campus.treehole.security.UserContext;
 import com.campus.treehole.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.util.List;
 
@@ -38,6 +41,7 @@ public class UserServiceImpl implements UserService {
     private final PostMapper postMapper;
     private final CommentMapper commentMapper;
     private final LikeRecordMapper likeRecordMapper;
+    private final PasswordEncoder passwordEncoder;
 
     /**
      * 当前用户信息 —— 对应 {@code GET /user/me}（3.1.4）。
@@ -145,5 +149,59 @@ public class UserServiceImpl implements UserService {
         return likeRecordMapper.selectCount(new LambdaQueryWrapper<LikeRecord>()
                 .eq(LikeRecord::getUserId, userId)
                 .eq(LikeRecord::getType, "favorite"));
+    }
+
+    // ==================================================================================
+    //  修改密码（3.1.5）
+    // ==================================================================================
+
+    /**
+     * 修改密码 —— 对应 {@code PUT /user/password}（3.1.5）。
+     *
+     * <p><b>⭐ 执行顺序即安全设计</b>：
+     * <ol>
+     *   <li>取当前用户（未登录抛 {@code 10002}）</li>
+     *   <li><b>先验原密码</b> —— 失败立刻返回 {@code 10005}，<b>不泄露新密码是否合法</b>。
+     *       若把新密码校验放前面，攻击者就能在不通过原密码验证的情况下，
+     *       用错误码差异探测"这个账号的新密码规则是否被改动过"（信息量虽小，但没有理由给）</li>
+     *   <li>校验新旧密码不同</li>
+     *   <li>BCrypt 哈希后落库</li>
+     * </ol>
+     *
+     * <p><b>⚠️ 不更新 token，也不拉黑现有 token</b>：见接口注释的取舍说明。
+     * 前端在改密成功后应引导用户沿用当前会话或重新登录，两种都可用。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void changePassword(ChangePasswordRequest request) {
+        Long userId = UserContext.requireUserId();
+
+        User user = userMapper.selectById(userId);
+        if (user == null) {
+            log.warn("改密时用户不存在（可能已注销）：userId={}", userId);
+            throw new BizException(ErrorCode.NOT_FOUND, "用户不存在或已注销");
+        }
+
+        // ---- 1. 先验原密码（顺序不能提前，见方法注释）----
+        if (!passwordEncoder.matches(request.getOldPassword(), user.getPasswordHash())) {
+            log.warn("修改密码失败（原密码错误）：userId={}", userId);
+            // 用 10005（账号或密码错误），与登录失败同码 —— 语义一致：都是"密码不对"
+            throw new BizException(ErrorCode.LOGIN_FAILED, "原密码错误");
+        }
+
+        // ---- 2. 新旧密码不能相同 ----
+        // 注意：这里比对的是**明文入参**，不比对哈希。BCrypt 每次加盐，同一密码的哈希也不同，
+        // 用哈希比对永远不相等，会漏掉"改成了同一个密码"这种情况。
+        if (request.getOldPassword().equals(request.getNewPassword())) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "新密码不能与原密码相同");
+        }
+
+        // ---- 3. 落库 ----
+        User update = new User();
+        update.setId(userId);
+        update.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
+        userMapper.updateById(update);
+
+        log.info("修改密码成功：userId={}（不强制下线，现有 token 在有效期内继续可用）", userId);
     }
 }
