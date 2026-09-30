@@ -616,7 +616,17 @@ class DataLayerTest {
     @Test
     @DisplayName("seed 数据可正常读取（确认数据层与 seed.sql 一致）")
     void seedDataReadable() {
-        assertEquals(3L, userMapper.selectCount(null), "seed 应有 3 个账号");
+        // ⚠️ 账号数**不能用总数断言**：开发期用 Knife4j 或 Postman 调试注册会往库里加账号，
+        //    而本测试类没有清理职责（清理会误删开发者手工建的数据）。
+        //    改为**按手机号精确校验 3 个种子账号存在** —— 同样能发现 seed.sql 执行异常，
+        //    但不受调试账号干扰（本测试曾因总数断言连续假失败）。
+        for (String phone : new String[]{"13800000001", "13800000002", "13800000003"}) {
+            assertNotNull(userMapper.selectOne(new LambdaQueryWrapper<User>().eq(User::getPhone, phone)),
+                    "seed 账号缺失：" + phone + "（seed.sql 未执行成功？）");
+        }
+        assertTrue(userMapper.selectCount(null) >= 3L, "账号数不应少于 3 个种子账号");
+
+        // 以下表的数量由 seed 独占，不会受调试影响，保持精确断言
         assertEquals(5L, postMapper.selectCount(null), "seed 应有 5 个帖子");
         assertEquals(5L, commentMapper.selectCount(null), "seed 应有 5 条评论");
         assertEquals(14L, sensitiveWordMapper.selectCount(null), "seed 应有 14 个敏感词");
@@ -634,8 +644,8 @@ class DataLayerTest {
         assertTrue(logCnt > 0 && replaceCnt > 0 && interceptCnt > 0 && rejectCnt > 0,
                 "seed 应覆盖 log/replace/intercept/reject 四档动作");
 
-        System.out.println("[seed] 数据读取正常：账号 3、帖子 5、评论 5、敏感词 14；四档动作均有覆盖"
-                + "（log=" + logCnt + " replace=" + replaceCnt
+        System.out.println("[seed] 3 个种子账号按手机号校验通过；帖子 5、评论 5、敏感词 14；"
+                + "四档动作均有覆盖（log=" + logCnt + " replace=" + replaceCnt
                 + " intercept=" + interceptCnt + " reject=" + rejectCnt + "）");
     }
 }
