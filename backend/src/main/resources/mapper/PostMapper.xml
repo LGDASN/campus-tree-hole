@@ -2,43 +2,38 @@
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
         "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <!--
-  PostMapper —— 帖子相关的复杂 SQL。
+  PostMapper —— 帖子相关的复杂 SQL（当前为空，且**预计保持为空**）。
 
-  【为什么需要这个 xml 文件】
-  简单 CRUD 用 MyBatis-Plus 内置方法就够了（BaseMapper 的 selectById / update / delete 等），
-  只有"复杂 SQL"才写 xml。本项目属于复杂 SQL 的只有三类：
+  ============================================================================
+   【为什么这个文件没有 SQL 却有存在】
+  ============================================================================
+  原计划在这里写三类复杂 SQL，实现阶段（阶段二数据层）发现
+  **MyBatis-Plus 的 LambdaQueryWrapper / LambdaUpdateWrapper 完全够用**，
+  因此决定不引入 XML —— 少维护一层文件，且条件构造是类型安全的
+  （改字段名会编译报错，而 XML 里写错列名只在运行时才发现）。
 
-    1. 首页列表过滤链 —— 校园围墙 + 屏蔽用户 + 限流内容 + 已销毁内容，多层条件组合
-    2. 关键词搜索 —— MATCH ... AGAINST（ngram 全文索引）
-    3. 计数回写 —— 冗余计数的批量校正
+  三处原本要写 XML 的 SQL 及其替代写法，见 PostMapper.java 的类注释。
 
-  【⚠️ 一个启动期的坑（已踩过）】
-  application.yml 配了 mapper-locations: classpath*:mapper/**/*.xml，
-  MyBatis 会扫描该目录下**所有** xml 并解析。
-  因此本文件即便暂时没有 SQL，也**必须保留合法的 XML 骨架**
-  （XML 声明 + DOCTYPE + <mapper> 根标签），否则启动报错：
-    "Failed to parse mapping resource ... 文件提前结束"
+  ============================================================================
+   【什么情况下才真的需要在这里写 SQL】
+  ============================================================================
+  出现"多表 JOIN + 动态排序字段 + 复杂聚合"这类条件构造器表达不了的 SQL 时。
+  例如：
+    · 关键词搜索 MATCH ... AGAINST（ngram 全文索引）—— 若要用上全文索引而非 LIKE
+    · 需要 JOIN 黑名单表的多表过滤
+    · 批量计数校正
 
-  【namespace 命名规范】
-  namespace 必须与对应 Mapper 接口的全限定名完全一致，MyBatis 才能把
-  接口方法与这里定义的 statement 绑定起来。
+  ============================================================================
+   【⚠️ 两个必须知道的约定】
+  ============================================================================
+  1. namespace 必须与 Mapper 接口全限定名完全一致，否则接口方法找不到对应 statement，
+     调用时抛 InvalidBoundStatementException（启动时不报错，很隐蔽）。
+  2. 本文件必须保留合法的 XML 骨架（XML 声明 + DOCTYPE + <mapper> 根标签）。
+     空文件会导致启动失败："Failed to parse mapping resource ... 文件提前结束"
+     （已实测：仅有 namespace、无任何 statement 的 XML 可以正常启动）。
 -->
 <mapper namespace="com.campus.treehole.mapper.PostMapper">
 
-    <!-- ========================================================================
-         待实现（按开发阶段顺序补充）
-
-         阶段三（D13-D23）：
-           · selectFeed          首页信息流（四层过滤链，游标分页）
-           · selectBySchoolAndStatus  按学校与状态查询
-
-         阶段三（搜索）：
-           · searchByKeyword     关键词搜索（MATCH AGAINST，可降级 LIKE）
-
-         阶段四（D24-D33）：
-           · markDestroyed       ⭐ TTL 销毁的条件更新（幂等核心）
-                                   UPDATE post SET status='destroyed', destroyed_at=NOW(3)
-                                    WHERE id=#{id} AND destroyed_at IS NULL
-         ======================================================================== -->
+    <!-- 当前无 SQL。新增时在此处添加，并同步在 PostMapper.java 声明对应方法。 -->
 
 </mapper>
