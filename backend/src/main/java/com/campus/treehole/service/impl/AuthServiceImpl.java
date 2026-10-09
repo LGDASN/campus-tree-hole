@@ -6,17 +6,24 @@ import com.campus.treehole.common.exception.ErrorCode;
 import com.campus.treehole.common.redis.CacheKeys;
 import com.campus.treehole.common.redis.CacheUtil;
 import com.campus.treehole.common.util.MaskUtil;
+import com.campus.treehole.common.util.NicknameGenerator;
 import com.campus.treehole.config.SchoolConfig;
 import com.campus.treehole.dto.request.LoginRequest;
 import com.campus.treehole.dto.request.RegisterRequest;
 import com.campus.treehole.dto.response.LoginResponse;
+import com.campus.treehole.entity.AnonymousIdentity;
+import com.campus.treehole.entity.Post;
 import com.campus.treehole.entity.User;
+import com.campus.treehole.enums.IdentityScope;
 import com.campus.treehole.enums.UserRole;
 import com.campus.treehole.enums.UserStatus;
+import com.campus.treehole.mapper.AnonymousIdentityMapper;
+import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.mapper.UserMapper;
 import com.campus.treehole.security.JwtUtil;
 import com.campus.treehole.security.UserContext;
 import com.campus.treehole.service.AuthService;
+import com.campus.treehole.service.IdentityView;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -25,7 +32,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
+import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 
 /**
  * 认证与账号服务实现（《接口文档.md》3.1）。
@@ -48,6 +57,10 @@ public class AuthServiceImpl implements AuthService {
     private final JwtUtil jwtUtil;
     private final SchoolConfig schoolConfig;
     private final CacheUtil cacheUtil;
+
+    /** ⭐ 匿名身份相关 —— 只在 {@link #getOrCreateIdentity} 里使用（三条硬规则的唯一实现处） */
+    private final AnonymousIdentityMapper identityMapper;
+    private final PostMapper postMapper;
 
     /**
      * 注册 —— 对应 {@code POST /auth/register}（3.1.1）。
@@ -287,5 +300,162 @@ public class AuthServiceImpl implements AuthService {
         jwtUtil.invalidate(token);
 
         log.info("退出登录：userId={}", UserContext.getUserIdOrNull());
+    }
+
+    // ==================================================================================
+    //  ⭐⭐ 匿名身份 —— 三条硬规则的唯一实现处
+    // ==================================================================================
+
+    /** 贴内昵称冲突时的重试上限（《开发流程文档.md》规定 5 次） */
+    private static final int NAME_RETRY = 5;
+
+    /**
+     * ⭐⭐ 获取或创建匿名身份 —— 三条硬规则的唯一实现处（3.3.1 / 3.3.2）。
+     *
+     * <p><b>三条规则如何落地</b>：
+     * <ol>
+     *   <li><b>贴内稳定</b>：第一步按 {@code (post_id, user_id)} 查，命中直接返回。
+     *       并发下靠 {@code uk_post_user} 唯一索引兜底 ——
+     *       两个请求同时插入必有一个失败，捕获后<b>改为查回已存在的那条</b>（而不是报错）。</li>
+     *   <li><b>跨贴重随机</b>：每次调用都<b>重新生成</b>候选昵称，从不复用别的帖子的昵称。
+     *       这条不需要额外代码，而是"查库只用 {@code (post_id, user_id)} 这一个条件"的必然结果 ——
+     *       <b>⚠️ 绝不能为了"省一次随机"去按 {@code user_id} 查已有昵称</b>，
+     *       那正好会破坏这条最关键的安全属性。</li>
+     *   <li><b>贴内不撞名</b>：插入前查一次 {@code (post_id, display_name)}，冲突则重试；
+     *       重试耗尽后加随机后缀兜底（否则用户会"发不出评论"且无法自行解决）。
+     *       并发下靠 {@code uk_post_name} 兜底。</li>
+     * </ol>
+     *
+     * <p><b>⚠️ 顺序很关键</b>：<b>必须先查 {@code (post_id, user_id)} 复用</b>，
+     * 再考虑生成新昵称。若反过来，同一用户在同一帖子的每次评论都会换昵称，
+     * 规则 ① 直接失效，而且这种 bug 只在"同一人多次评论同一帖"时才看得出来。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public IdentityView getOrCreateIdentity(Long postId, Long userId) {
+        if (postId == null) {
+            // 发布新帖前预览：帖子还没有 ID，无法绑定身份。
+            // 只返回候选（不落库），避免"反复点换一个"产生垃圾记录（接口文档 3.3.1）。
+            return newCandidate(IdentityScope.POST);
+        }
+
+        // 校验帖子存在（避免为不存在的帖子造出身份记录）
+        Post post = postMapper.selectById(postId);
+        if (post == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "帖子不存在或已删除");
+        }
+
+        // ---- 规则 ①：贴内稳定。按 (post_id, user_id) 查，命中即复用 ----
+        AnonymousIdentity existing = identityMapper.selectOne(
+                new LambdaQueryWrapper<AnonymousIdentity>()
+                        .eq(AnonymousIdentity::getPostId, postId)
+                        .eq(AnonymousIdentity::getUserId, userId));
+        if (existing != null) {
+            log.debug("复用已有贴抛身份：identityId={}, postId={}", existing.getId(), postId);
+            return IdentityView.from(existing);
+        }
+
+        // ---- 规则 ②③：为新帖生成昵称（重新随机 + 避重名）----
+        return createIdentity(postId, userId, IdentityScope.POST);
+    }
+
+    /**
+     * 生成一个候选身份（不落库）。
+     *
+     * <p>用于"发布新帖前预览"与"换一个"两个场景。日抛身份会用当天 23:59:59 作为失效时间。
+     */
+    private IdentityView newCandidate(IdentityScope scope) {
+        String name = NicknameGenerator.randomNickname();
+        String seed = NicknameGenerator.randomAvatarSeed(name);
+        return IdentityView.candidate(name, seed, scope.getCode());
+    }
+
+    /**
+     * 在指定帖子下创建并落库一个新身份（规则 ②③ 的实现）。
+     *
+     * <p><b>为什么只查 {@code (post_id, display_name)} 而不查 {@code user_id}</b>：
+     * 按 {@code post_id} 限定就足够了 —— 重名只在同一帖子内才有意义
+     * （跨帖重名完全正常，正是规则 ② 期望的结果）。
+     */
+    private IdentityView createIdentity(Long postId, Long userId, IdentityScope scope) {
+        for (int attempt = 1; attempt <= NAME_RETRY; attempt++) {
+            String name = NicknameGenerator.randomNickname();
+            String seed = NicknameGenerator.randomAvatarSeed(name);
+
+            // 规则 ③：贴内不撞名
+            Long nameTaken = identityMapper.selectCount(new LambdaQueryWrapper<AnonymousIdentity>()
+                    .eq(AnonymousIdentity::getPostId, postId)
+                    .eq(AnonymousIdentity::getDisplayName, name));
+            if (nameTaken != null && nameTaken > 0) {
+                log.debug("昵称在贴内已被占用（第 {} 次尝试）：postId={}, name={}", attempt, postId, name);
+                continue;
+            }
+
+            AnonymousIdentity entity = new AnonymousIdentity();
+            entity.setUserId(userId);
+            entity.setPostId(postId);
+            entity.setDisplayName(withSuffixIfRetryExhausted(name, attempt));
+            entity.setAvatarSeed(seed);
+            entity.setScope(scope.getCode());
+            entity.setExpireAt(expireAtFor(scope));
+
+            try {
+                identityMapper.insert(entity);
+                log.info("新建匿名身份：identityId={}, postId={}, scope={}, name={}（第 {} 次尝试）",
+                        entity.getId(), postId, scope.getCode(), entity.getDisplayName(), attempt);
+                return IdentityView.from(entity);
+            } catch (DuplicateKeyException e) {
+                // ⭐ 并发兜底。两种唯一索引都可能命中，处理方式不同：
+                //    - uk_post_user：另一请求已为同一用户在同一帖建好身份 → 直接查回来复用（规则 ①）
+                //    - uk_post_name：昵称被抢 → 继续循环换一个昵称（规则 ③）
+                AnonymousIdentity raced = identityMapper.selectOne(
+                        new LambdaQueryWrapper<AnonymousIdentity>()
+                                .eq(AnonymousIdentity::getPostId, postId)
+                                .eq(AnonymousIdentity::getUserId, userId));
+                if (raced != null) {
+                    log.debug("并发冲突：另一请求已建好身份，直接复用 identityId={}", raced.getId());
+                    return IdentityView.from(raced);
+                }
+                log.debug("并发冲突：昵称被抢占（第 {} 次尝试），换一个重试", attempt);
+            }
+        }
+
+        // ---- 重试耗尽：加随机后缀兜底 ----
+        // ⭐ 走到这里说明 5 次随机都撞名了（热帖高并发下可能发生）。
+        //    必须有确定性兜底，否则用户会"发不出评论"且无法自行解决。
+        String name = NicknameGenerator.randomNickname() + NicknameGenerator.randomSuffix();
+        AnonymousIdentity entity = new AnonymousIdentity();
+        entity.setUserId(userId);
+        entity.setPostId(postId);
+        entity.setDisplayName(name);
+        entity.setAvatarSeed(NicknameGenerator.randomAvatarSeed(name));
+        entity.setScope(scope.getCode());
+        entity.setExpireAt(expireAtFor(scope));
+        identityMapper.insert(entity);
+
+        log.warn("昵称重试 {} 次仍冲突，已使用随机后缀兜底：identityId={}, postId={}, name={}",
+                NAME_RETRY, entity.getId(), postId, name);
+        return IdentityView.from(entity);
+    }
+
+    /**
+     * 只在"最后一次尝试"时才加后缀。
+     *
+     * <p>这样正常路径（绝大多数请求）拿到的是干净的"今晚的橘猫"，
+     * 只有真正撞名 5 次才会出现"今晚的橘猫a7k" —— <b>把不美观的兜底限制在极端情况</b>。
+     */
+    private String withSuffixIfRetryExhausted(String name, int attempt) {
+        return attempt < NAME_RETRY ? name : name + NicknameGenerator.randomSuffix();
+    }
+
+    /**
+     * 日抛身份的失效时间：<b>当天 23:59:59</b>（《数据库设计.md》anonymous_identity 表）。
+     *
+     * <p>贴抛身份返回 {@code null}（随帖子生命周期，不单独过期）。
+     */
+    private LocalDateTime expireAtFor(IdentityScope scope) {
+        return scope == IdentityScope.DAILY
+                ? LocalDate.now().atTime(LocalTime.of(23, 59, 59))
+                : null;
     }
 }

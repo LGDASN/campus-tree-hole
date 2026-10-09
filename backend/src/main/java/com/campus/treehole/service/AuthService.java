@@ -76,4 +76,42 @@ public interface AuthService {
      *                            由 Controller 原样传入，<b>前缀剥离在黑名单那一层统一做</b>
      */
     void logout(String authorizationHeader);
+
+    /**
+     * ⭐⭐ 获取或创建匿名身份 —— <b>全项目匿名机制的唯一起点</b>（3.3.1 / 3.3.2）。
+     *
+     * <p><b>三条硬规则只允许实现在本方法内（《开发流程文档.md》阶段二）</b>：
+     *
+     * <table border="1">
+     *   <caption>匿名身份三条硬规则</caption>
+     *   <tr><th>#</th><th>规则</th><th>为什么</th></tr>
+     *   <tr><td>①</td><td><b>贴内稳定</b></td>
+     *       <td>同一帖子内同一用户必须复用同一昵称，否则"楼主回复自己的帖子"
+     *           这类对话会散架（靠 {@code uk_post_user} 唯一索引兜底并发）</td></tr>
+     *   <tr><td>②</td><td><b>跨贴重随机</b></td>
+     *       <td><b>最关键的一条</b>：若不同帖子间昵称稳定，
+     *           搜索一次昵称就能聚合出这个人的全部发言 —— 匿名当场失效，等同实名</td></tr>
+     *   <tr><td>③</td><td><b>贴内不撞名</b></td>
+     *       <td>一个热帖几百人评论，词表仅 72,000 组合，重名概率不低。
+     *           重名会让读者误以为是同一人（靠 {@code uk_post_name} 兜底）</td></tr>
+     * </table>
+     *
+     * <p><b>⚠️ 任何需要匿名身份的地方都必须调本方法</b>
+     * （《项目结构文档.md》第四章第 4 条硬约束）：
+     * <b>不允许在 Post/Comment Service 里自己随机昵称</b> ——
+     * 一旦有两处实现，规则就会慢慢漂移，而这类 bug 只在"跨贴搜索"时才暴露，
+     * 开发期几乎不可能发现。
+     *
+     * @param postId 帖子 ID。
+     *               <ul>
+     *                 <li><b>有值</b>：编辑已有帖子 / 在帖子下评论 → 走规则 ①（贴内稳定）</li>
+     *                 <li><b>为 {@code null}</b>：发布新帖前预览（此时帖子还没有 ID）→
+     *                     <b>只生成候选身份、不落库</b></li>
+     *               </ul>
+     * @param userId 真实用户 ID（来自 {@code UserContext}，<b>不会出现在返回值里</b>）
+     * @return 身份视图（见 {@link IdentityView}，物理上不含 {@code userId}）
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 指定帖子不存在
+     */
+    IdentityView getOrCreateIdentity(Long postId, Long userId);
 }
