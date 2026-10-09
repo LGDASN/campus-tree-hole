@@ -91,7 +91,7 @@
 | `WordController.java` | 3.9 敏感词增删改查/正则测试 | 5 | ⬜ |
 | `AiController.java` | 3.10 AI 配置/识别结果/误判标记 | 5 | ⬜ |
 | `AdminController.java` | 3.11 用户管理/状态/操作日志/参数配置 | 5 | ⬜ |
-| `SchoolController.java` | 3.12 ⭐ 学校列表（公开）+ 管理端增改启停 | 4 | ⬜ |
+| `SchoolController.java` | 3.12 ⭐ 学校列表（公开）✅ + 管理端增改启停 | 4 | 部分（1/4） |
 
 ---
 

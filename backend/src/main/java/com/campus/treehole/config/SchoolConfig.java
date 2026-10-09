@@ -17,8 +17,16 @@ import java.util.List;
  * 因此服务端必须校验学校在启用列表内，不能只靠前端下拉框。
  *
  * <p><b>⚠️ 阶段二用静态配置，将来如需动态管理</b>（管理员增删学校），
- * 应把它迁到系统参数配置（{@code GET/PUT /admin/params}，3.11.4）并加一张学校表。
- * 当前阶段静态配置足够：演示环境只有一个学校。
+ * 应把它迁到一张 {@code school} 表，并由 {@code SchoolService} 承载管理逻辑。
+ * <b>接口 3.12 已经规划好了这条路径</b>：{@code GET /schools} 现在返回
+ * {@code [{id, name}]}（id 由本类的配置序号生成），
+ * 待建表后只需把 id 换成真实主键，<b>响应结构与前端都不用改</b>。
+ *
+ * <p><b>⭐ 本类现在同时服务两个地方</b>：
+ * <ul>
+ *   <li>{@link #isAllowed} —— 注册时的学校校验（内容围墙，3.1.1）</li>
+ *   <li>{@link #idOf} / {@link #nameOf} —— {@code GET /schools} 的 id 映射（3.12.1）</li>
+ * </ul>
  */
 @Slf4j
 @Component
@@ -51,6 +59,45 @@ public class SchoolConfig {
         }
         String trimmed = school.trim();
         return allowed.stream().anyMatch(s -> s.equals(trimmed));
+    }
+
+    /**
+     * 学校在启用列表中的**稳定序号**（1-based），即 {@code GET /schools} 返回的 {@code id}。
+     *
+     * <p><b>⭐ 为什么用"配置顺序序号"当 id，而不是随便生成一个</b>：
+     * {@code application.yml} 是有序的，按它在列表中的位置取序号，
+     * 保证<b>同一个部署下、每次调用返回的 id 都相同</b>。
+     * 若用随机数或哈希，前端选中的 id 在下一次请求就对不上了 ——
+     * 那会让"注册时选的学校"与服务端校验的学校不一致，而且极难排查。
+     *
+     * <p><b>⚠️ 序号的局限</b>：在列表<b>中间</b>插入一所学校，会让其后所有学校的 id 偏移。
+     * 当前只有一所学校且由配置文件维护，影响可忽略。
+     * <b>这也是接口返回对象数组而非字符串数组的价值</b> ——
+     * 待 {@code school} 表建好后，把本方法换成"查主键"，<b>响应结构完全不用改</b>。
+     *
+     * @return 1-based 序号；学校不在列表中时返回 {@code null}
+     */
+    public Integer idOf(String school) {
+        if (school == null || school.isBlank() || allowed == null) {
+            return null;
+        }
+        String trimmed = school.trim();
+        int idx = allowed.indexOf(trimmed);
+        return idx < 0 ? null : idx + 1;
+    }
+
+    /**
+     * 按序号取学校名。
+     *
+     * <p>与 {@link #idOf} 互逆，供"管理端按 id 操作学校"的场景使用（3.12 后续接口）。
+     *
+     * @return 学校名；序号越界时返回 {@code null}
+     */
+    public String nameOf(Integer id) {
+        if (id == null || allowed == null || id < 1 || id > allowed.size()) {
+            return null;
+        }
+        return allowed.get(id - 1);
     }
 
     public List<String> getAllowed() {
