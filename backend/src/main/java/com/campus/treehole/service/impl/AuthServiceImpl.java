@@ -7,7 +7,6 @@ import com.campus.treehole.common.redis.CacheKeys;
 import com.campus.treehole.common.redis.CacheUtil;
 import com.campus.treehole.common.util.MaskUtil;
 import com.campus.treehole.common.util.NicknameGenerator;
-import com.campus.treehole.config.SchoolConfig;
 import com.campus.treehole.dto.request.LoginRequest;
 import com.campus.treehole.dto.request.RegisterRequest;
 import com.campus.treehole.dto.response.LoginResponse;
@@ -24,6 +23,7 @@ import com.campus.treehole.security.JwtUtil;
 import com.campus.treehole.security.UserContext;
 import com.campus.treehole.service.AuthService;
 import com.campus.treehole.service.IdentityView;
+import com.campus.treehole.service.SchoolService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
@@ -55,8 +55,15 @@ public class AuthServiceImpl implements AuthService {
     private final UserMapper userMapper;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtil jwtUtil;
-    private final SchoolConfig schoolConfig;
     private final CacheUtil cacheUtil;
+
+    /**
+     * ⭐ 学校校验走 {@link SchoolService} 而**不是** {@code SchoolConfig}：
+     * 学校白名单现在是数据库中的 {@code school} 表（管理端可增删启停），
+     * <b>数据源必须唯一</b> —— 否则会出现"管理端停用了某校，但注册依然能用它"。
+     * {@code SchoolConfig} 已降级为"首次启动的初始值"。
+     */
+    private final SchoolService schoolService;
 
     /** ⭐ 匿名身份相关 —— 只在 {@link #getOrCreateIdentity} 里使用（三条硬规则的唯一实现处） */
     private final AnonymousIdentityMapper identityMapper;
@@ -93,8 +100,10 @@ public class AuthServiceImpl implements AuthService {
         String phone = request.getPhone().trim();
         String school = request.getSchool().trim();
 
-        // ---- 2. 学校必须在启用列表内（内容围墙，FR-ACC-003）----
-        if (!schoolConfig.isAllowed(school)) {
+        // ---- 2. 学校必须存在且已启用（内容围墙，FR-ACC-003）----
+        // ⭐ 走 SchoolService（数据库 school 表）而不是静态配置 ——
+        //    这样管理端停用某校后，注册立刻不能再选它
+        if (!schoolService.isAllowed(school)) {
             throw new BizException(ErrorCode.PARAM_ERROR, "暂不支持该学校，请从列表中选择");
         }
 

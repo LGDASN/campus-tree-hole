@@ -2,6 +2,10 @@ package com.campus.treehole.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.campus.treehole.entity.Post;
+import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
+import java.util.Map;
 
 /**
  * 帖子 Mapper —— 继承 MyBatis-Plus {@link BaseMapper}。
@@ -47,6 +51,26 @@ import com.campus.treehole.entity.Post;
  * <p><b>⚠️ 什么时候才真的需要写 XML</b>：出现"多表 JOIN + 动态排序字段 + 复杂聚合"
  * 这类条件构造器表达不了的 SQL 时再建 XML。<b>建立时必须保留合法骨架</b>
  * （XML 声明 + DOCTYPE + {@code <mapper>} 根标签），空文件会导致启动失败。
+ * <b>能用 {@code @Select} 注解解决的，就不必建 XML</b>（见下方 {@link #countGroupBySchool()}）。
  */
 public interface PostMapper extends BaseMapper<Post> {
+
+    /**
+     * 按学校统计帖子数（供管理端学校列表 3.12.2 的"停用前影响评估"）。
+     *
+     * <p><b>⭐ 为什么用显式 {@code @Select} 而不是条件构造器</b>：
+     * 与 {@code UserMapper.countGroupBySchool()} 同理 —— 分组聚合用
+     * {@code QueryWrapper.select(...).groupBy(...)} 配 {@code selectMaps} 的返回结构
+     * 在不同版本 / 列名大小写配置下并不稳定，本项目实测出现过"返回 1 而实际是 5"。
+     * 显式 SQL 让语句完全可预期。
+     *
+     * <p><b>⭐ 这里必须显式写 {@code deleted_at IS NULL}</b>：
+     * {@code @TableLogic} 的自动过滤<b>只对 MyBatis-Plus 生成的方法生效</b>，
+     * 手写 {@code @Select} 的 SQL 不会被追加条件。
+     * 若漏掉它，"学校帖子数"会把用户已删除的帖子也算进去，
+     * 与 3.1.4 的 {@code postCount} 口径不一致。
+     */
+    @Select("SELECT school AS school, COUNT(*) AS cnt FROM post "
+            + "WHERE deleted_at IS NULL GROUP BY school")
+    List<Map<String, Object>> countGroupBySchool();
 }

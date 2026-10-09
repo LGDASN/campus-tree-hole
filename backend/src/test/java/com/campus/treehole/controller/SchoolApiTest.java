@@ -1,6 +1,9 @@
 package com.campus.treehole.controller;
 
-import com.campus.treehole.config.SchoolConfig;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.campus.treehole.entity.School;
+import com.campus.treehole.mapper.SchoolMapper;
+import com.campus.treehole.service.SchoolService;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.DisplayName;
@@ -45,7 +48,14 @@ class SchoolApiTest {
 
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
-    @Autowired private SchoolConfig schoolConfig;
+    @Autowired private SchoolMapper schoolMapper;
+
+    /**
+     * ⭐ 用 {@link SchoolService} 而不是 {@code SchoolConfig}：
+     * 学校白名单现在是数据库表（管理端可增删启停），注册校验也走同一份数据源。
+     * 若这里仍断言静态配置，就验证不了"数据源唯一性"这条关键约束。
+     */
+    @Autowired private SchoolService schoolService;
 
     private JsonNode call(boolean withFakeToken) throws Exception {
         var req = get("/schools");
@@ -121,25 +131,27 @@ class SchoolApiTest {
     }
 
     @Test
-    @DisplayName("⭐ 列表内容与配置一致（不硬编码，按 SchoolConfig 实际值断言）")
-    void matchesConfiguration() throws Exception {
+    @DisplayName("⭐ 列表内容与数据库 school 表一致（不硬编码期望值）")
+    void matchesDatabase() throws Exception {
         JsonNode data = call(false).path("data");
 
-        List<String> expected = schoolConfig.getAllowed().stream()
-                .filter(s -> s != null && !s.isBlank())
-                .map(String::trim)
-                .toList();
+        // 期望值直接查库 —— 硬编码会在 seed 变更时假失败
+        List<String> expected = schoolMapper.selectList(
+                        new LambdaQueryWrapper<School>()
+                                .eq(School::getEnabled, 1)
+                                .orderByAsc(School::getId))
+                .stream().map(School::getName).toList();
 
         List<String> actual = new ArrayList<>();
         data.forEach(n -> actual.add(n.path("name").asText()));
 
         assertEquals(expected, actual,
-                "列表应与 treehole.school.allowed 一致（过滤空项后）；"
+                "列表应与 school 表中 enabled=1 的记录一致；"
                         + "若不一致，注册页会缺少可选项或出现服务端不认的选项");
         assertTrue(actual.contains("演示大学"),
                 "演示大学必须在列表中 —— 它是 seed 账号所属学校，缺失会让演示无法注册");
 
-        System.out.println("[schools] ✅ 列表与配置一致：" + actual);
+        System.out.println("[schools] ✅ 列表与数据库一致：" + actual);
     }
 
     // ==================================================================================
@@ -186,26 +198,22 @@ class SchoolApiTest {
     // ==================================================================================
 
     @Test
-    @DisplayName("⭐ 联动：列表里的学校都能通过注册校验（同一份数据源，不会出现'能选但不能注册'）")
+    @DisplayName("⭐ 联动：列表里的学校都能通过注册校验（同一份数据源）")
     void listedSchoolsPassRegistrationCheck() throws Exception {
         JsonNode data = call(false).path("data");
         assertTrue(data.size() > 0);
 
         for (JsonNode item : data) {
             String name = item.path("name").asText();
-            assertTrue(schoolConfig.isAllowed(name),
-                    "⭐ 列表中的学校「" + name + "」未通过 SchoolConfig.isAllowed —— "
+            // ⭐ 校验走 SchoolService（数据库），与注册用的完全同一个入口 ——
+            //    这正是"数据源唯一性"的验证：管理端停用某校后，这里立刻会失败
+            assertTrue(schoolService.isAllowed(name),
+                    "⭐ 列表中的学校「" + name + "」未通过 SchoolService.isAllowed —— "
                             + "会出现'注册页能选但提交被拒'，这是最让人困惑的一类不一致");
-            // id 反查也应一致（idOf / nameOf 互逆）
-            Integer id = schoolConfig.idOf(name);
-            assertNotNull(id, "应能为「" + name + "」取到序号");
-            assertEquals(name, schoolConfig.nameOf(id),
-                    "idOf 与 nameOf 应互逆：idOf(" + name + ")=" + id
-                            + " 但 nameOf(" + id + ")=" + schoolConfig.nameOf(id));
         }
 
         System.out.println("[schools] ✅ 联动一致：列表 " + data.size()
-                + " 所学校全部通过 isAllowed，且 idOf/nameOf 互逆");
+                + " 所学校全部通过 SchoolService.isAllowed（与注册同一入口）");
     }
 
     @Test

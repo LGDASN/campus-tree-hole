@@ -44,11 +44,12 @@ public class SchoolConfig {
     @PostConstruct
     public void logSchools() {
         if (allowed == null || allowed.isEmpty()) {
-            // 启动即告警：空列表会让所有注册请求都被拒，但服务本身能启动，
+            // 启动即告警：白名单为空会让所有注册请求都被拒，但服务本身能启动，
             // 属于"配置错了不报错、但功能全废"的类型，必须显式提示。
             log.error("⚠️ treehole.school.allowed 为空，所有注册请求都会被拒绝！请检查 application.yml");
         } else {
-            log.info("已启用学校 {} 个：{}", allowed.size(), String.join("、", allowed));
+            log.info("已启用学校 {} 个（初始值，实际以 school 表为准）：{}",
+                    allowed.size(), String.join("、", allowed));
         }
     }
 

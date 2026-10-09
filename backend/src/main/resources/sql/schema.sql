@@ -406,7 +406,31 @@ CREATE TABLE IF NOT EXISTS `operation_log` (
 SET FOREIGN_KEY_CHECKS = 1;
 
 -- ============================================================================
---  建表完成（13 张）
+-- 14. school —— 学校白名单表（内容围墙的配置源）
+-- ============================================================================
+-- ⭐ 为什么这张表要单独存在，而不是放在"系统参数配置"里：
+--    学校不是标量参数，而是**实体** —— 有名称、启用状态，将来还会有 ID 关联。
+--    塞进键值对参数表会导致：① 无法单独停用某校而不动其他配置；
+--    ② 前后端都把学校当"字符串数组"处理，越往后越难改成实体表。
+--
+-- ⚠️ 关于 user.school / post.school 仍存"名称字符串"而非外键：
+--    历史数据以名称为准（改名会断裂，这是已知取舍）。本表是**白名单与启用状态的来源**，
+--    不替代 user.school 的存储。isAllowed() 用名称比对，因此本表的 name 必须与
+--    user.school 里的值逐字一致。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS `school` (
+  `id`         BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '主键（对外即接口返回的 id）',
+  `name`       VARCHAR(128) NOT NULL COMMENT '学校名称（⭐ 与 user.school 逐字一致；全局唯一）',
+  `enabled`    TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '是否启用（0 停用/1 启用；停用后不再出现在注册选项中）',
+  `created_at` DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  `updated_at` DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_school_name` (`name`) COMMENT '⭐ 学校名唯一（并发新增时兜底，与 uk_phone 同一套思路）',
+  KEY `idx_enabled` (`enabled`) COMMENT '公开列表按启用状态过滤'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学校白名单表';
+
+-- ============================================================================
+--  建表完成（14 张）
 -- ============================================================================
 --  1. user                用户账号
 --  2. anonymous_identity  ⭐ 匿名身份（核心隔离表）
@@ -421,6 +445,7 @@ SET FOREIGN_KEY_CHECKS = 1;
 -- 11. ai_reply            ⭐ AI 暖心回复（含强制标识字段）
 -- 12. notification        站内通知
 -- 13. operation_log       操作审计日志
+-- 14. school              ⭐ 学校白名单（内容围墙配置源）
 --
--- 下一步：执行 seed.sql 插入种子数据（管理员账号 / 敏感词库 / 演示帖子）
+-- 下一步：执行 seed.sql 插入种子数据（管理员账号 / 敏感词库 / 演示帖子 / 演示学校）
 -- ============================================================================

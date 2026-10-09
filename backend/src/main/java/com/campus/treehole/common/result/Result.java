@@ -13,7 +13,7 @@ import lombok.Data;
  * @param <T> 业务数据类型
  */
 @Data
-public class Result<T> {
+public class Result<T> implements com.campus.treehole.common.aspect.OperationLogAspect.Snapshotable {
 
     /** 状态码：0 = 成功，其余见 {@link ErrorCode} */
     private Integer code;
@@ -28,6 +28,48 @@ public class Result<T> {
         this.code = code;
         this.message = message;
         this.data = data;
+    }
+
+    /**
+     * 让 {@code Result} 代理负载的快照能力 —— 供 {@code @LogOperation} 切面使用。
+     *
+     * <p><b>⭐ 为什么需要这一步（本项目实际踩过的坑）</b>：
+     * Controller 的返回类型是 {@code Result<SchoolCreateResponse>}，
+     * 而 {@code SchoolCreateResponse} 才实现了快照接口。
+     * 切面拿到的是<b>外层包装对象</b>，直接 {@code instanceof Snapshotable} 判断会失败，
+     * 结果 {@code after_snapshot} 永远是 {@code null} ——
+     * <b>而且不会报错</b>，只是审计日志里静默缺了快照。
+     *
+     * <p>与其让每个 Controller 都记得"返回裸对象"，不如在这里委托一次：
+     * <b>只要负载实现了快照接口，无论外面套几层包装都能取到。</b>
+     *
+     * @return 负载的快照 JSON；负载不支持或为 null 时返回 {@code null}
+     */
+    public String toSnapshotJson() {
+        if (data instanceof com.campus.treehole.common.aspect.OperationLogAspect.Snapshotable s) {
+            return s.toSnapshotJson();
+        }
+        // 非快照负载（如 Result<Void>、Result<List<...>>）不记快照 ——
+        // 这是正常情况，不是错误
+        return null;
+    }
+
+    /**
+     * 代理负载的"目标 ID" —— 供 {@code @LogOperation} 切面记录 {@code target_id}。
+     *
+     * <p><b>⭐ 为什么这层委托是必需的</b>："新增"类接口没有路径变量，
+     * 新对象的 ID 只能由返回值提供（见 {@code Snapshotable.toTargetId()}）。
+     * 而 Controller 返回的是 {@code Result<T>} 包装，
+     * 切面若不透过包装取，就会写出一条 {@code target_id} 为空的日志 ——
+     * <b>不报错，只是审计时查不到"这条日志说的是哪个对象"</b>。
+     *
+     * @return 负载提供的目标 ID；负载不支持或为 null 时返回 {@code null}
+     */
+    public Long toTargetId() {
+        if (data instanceof com.campus.treehole.common.aspect.OperationLogAspect.Snapshotable s) {
+            return s.toTargetId();
+        }
+        return null;
     }
 
     /** 成功（有数据） */
