@@ -3,6 +3,7 @@ package com.campus.treehole.controller;
 import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.common.result.Result;
 import com.campus.treehole.dto.request.ChangePasswordRequest;
+import com.campus.treehole.dto.request.PrivacySettingRequest;
 import com.campus.treehole.dto.response.MyPostItemResponse;
 import com.campus.treehole.dto.response.UserInfoResponse;
 import com.campus.treehole.security.annotation.RequireLogin;
@@ -117,5 +118,35 @@ public class UserController {
             @RequestParam(required = false) Long cursor,
             @RequestParam(required = false) Integer size) {
         return Result.success(userService.getMyPosts(status, cursor, size));
+    }
+
+    /**
+     * 隐私与通知偏好设置 —— {@code PUT /user/privacy}（3.1.9）。
+     *
+     * <p><b>⭐ 审核类通知不可关闭</b>（{@code FR-NOTI-005}）：
+     * `auditNotify` 传 `false` 也被忽略 —— 审核结果直接关系用户内容是否可见，
+     * 属于必要告知，不是营销信息。前端应把该开关渲染为**置灰不可操作**。
+     *
+     * <p><b>部分更新语义</b>：未传的字段保持原值不变（不重置为默认值）。
+     */
+    @Operation(summary = "隐私与通知偏好设置",
+            description = """
+                    设置通知偏好。
+
+                    **⭐ 审核类通知不可关闭**（`FR-NOTI-005`）：`auditNotify` 传 `false` 也按 `true` 处理。
+                    字段保留在契约中只是为了让前端能展示一个**置灰的开关** ——
+                    审核结果直接关系用户内容是否可见，属于必要告知而非营销信息。
+                    若允许关闭，用户会遇到"帖子莫名不见了却没有任何通知"的情形。
+
+                    **部分更新**：未传的字段保持原值不变，不是重置为默认值。
+                    例如只想关闭点赞通知时，只需传 `{ "likeNotify": false }`。
+
+                    **评论通知可关**：本项目允许关闭点赞/收藏/评论通知，仅审核类强制开启 ——
+                    分层处理比"一刀切全可关"或"全不可关"都更合理。
+                    """)
+    @PutMapping("/privacy")
+    public Result<Void> updatePrivacy(@Valid @RequestBody PrivacySettingRequest request) {
+        userService.updatePrivacy(request);
+        return Result.success();
     }
 }

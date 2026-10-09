@@ -53,6 +53,27 @@ public class User {
     /** 最后登录时间 */
     private LocalDateTime lastLoginAt;
 
+    // ==================== 通知偏好（FR-NOTI-005，接口 3.1.9） ====================
+
+    /**
+     * 是否接收点赞通知（{@code 0} 否 / {@code 1} 是）。
+     *
+     * <p><b>⚠️ 用 {@code Integer} 而不是 {@code Boolean}</b>：数据库是 {@code TINYINT(1)}，
+     * 而 {@code Boolean} 在字段为 {@code NULL} 时会被映射成 {@code null} 引发拆箱 NPE。
+     * 本表这三列都是 {@code NOT NULL DEFAULT 1}，理论上不会为 NULL，
+     * 但用 {@code Integer} 能让"万一为 NULL"时安全降级而不是崩溃。
+     */
+    private Integer likeNotify;
+
+    /** 是否接收收藏通知（{@code 0} 否 / {@code 1} 是） */
+    private Integer favoriteNotify;
+
+    /** 是否接收评论通知（{@code 0} 否 / {@code 1} 是）—— 本项目允许关闭 */
+    private Integer commentNotify;
+
+    // ⚠️ 刻意没有 auditNotify 字段：审核类通知恒为开启（FR-NOTI-005），
+    //    不落库。见 schema.sql 中 user 表这三列的注释。
+
     private LocalDateTime createdAt;
 
     private LocalDateTime updatedAt;

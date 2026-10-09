@@ -45,6 +45,13 @@ CREATE TABLE IF NOT EXISTS `user` (
   `ban_until`     DATETIME(3)  DEFAULT NULL COMMENT '禁言或封禁到期时间（NULL=未禁；到期由定时任务解除）',
   `ban_reason`    VARCHAR(255) DEFAULT NULL COMMENT '禁言/封禁原因（告知用户）',
   `last_login_at` DATETIME(3)  DEFAULT NULL COMMENT '最后登录时间',
+  -- ---- 通知偏好（FR-NOTI-005，接口 3.1.9）----
+  -- ⚠️ 这里刻意只有 3 列：审核类通知（audit_notify）**不落库**，因为它恒为 true
+  --    （审核结果是必要告知，不是营销信息，不允许关闭）。
+  --    给一个"永远只能是 1"的列建字段，只会让后来者误以为它可以被改成 0。
+  `like_notify`     TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否接收点赞通知（0否/1是）',
+  `favorite_notify` TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否接收收藏通知（0否/1是）',
+  `comment_notify`  TINYINT(1) NOT NULL DEFAULT 1 COMMENT '是否接收评论通知（0否/1是）',
   `created_at`    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
   `updated_at`    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3) ON UPDATE CURRENT_TIMESTAMP(3),
   PRIMARY KEY (`id`),

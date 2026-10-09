@@ -2,6 +2,7 @@ package com.campus.treehole.service;
 
 import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.ChangePasswordRequest;
+import com.campus.treehole.dto.request.PrivacySettingRequest;
 import com.campus.treehole.dto.response.MyPostItemResponse;
 import com.campus.treehole.dto.response.UserInfoResponse;
 
@@ -71,4 +72,21 @@ public interface UserService {
      * @return 游标分页结果
      */
     CursorResult<MyPostItemResponse> getMyPosts(String status, Long cursor, Integer size);
+
+    /**
+     * 隐私与通知偏好设置 —— 对应 {@code PUT /user/privacy}（3.1.9）。
+     *
+     * <p><b>⭐ 审核类通知不可关闭（{@code FR-NOTI-005}）</b>：
+     * {@code request.auditNotify} 传 {@code false} 也会被忽略 ——
+     * 审核结果直接关系用户内容是否可见，<b>属于必要告知，不是营销信息</b>。
+     * 若允许关闭，用户会遇到"帖子莫名不见了但没收到任何通知"的情形。
+     *
+     * <p><b>⭐ 部分更新语义</b>：请求中未出现的字段（{@code null}）保持原值不变，
+     * 而不是被重置为默认值。理由见实现类的说明。
+     *
+     * @param request 三个可选开关（点赞/收藏/评论）+ 一个恒真的审核通知开关
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10002} 未登录 · {@code 10004} 用户已不存在
+     */
+    void updatePrivacy(PrivacySettingRequest request);
 }

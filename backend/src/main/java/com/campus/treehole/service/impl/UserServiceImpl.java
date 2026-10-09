@@ -6,6 +6,7 @@ import com.campus.treehole.common.exception.ErrorCode;
 import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.common.util.MaskUtil;
 import com.campus.treehole.dto.request.ChangePasswordRequest;
+import com.campus.treehole.dto.request.PrivacySettingRequest;
 import com.campus.treehole.dto.response.MyPostItemResponse;
 import com.campus.treehole.dto.response.UserInfoResponse;
 import com.campus.treehole.entity.AnonymousIdentity;
@@ -359,5 +360,83 @@ public class UserServiceImpl implements UserService {
         item.setDestroyAt(p.getDestroyAt());
         item.setCreatedAt(p.getCreatedAt());
         return item;
+    }
+
+    // ==================================================================================
+    //  隐私与通知偏好设置（3.1.9）
+    // ==================================================================================
+
+    /**
+     * 隐私与通知偏好设置 —— 对应 {@code PUT /user/privacy}（3.1.9）。
+     *
+     * <p><b>⭐ 两条关键语义，都容易写错</b>：
+     *
+     * <p><b>① 审核类通知不可关闭（{@code FR-NOTI-005}）</b>：
+     * {@code auditNotify} <b>根本不参与落库</b> —— 它恒为 {@code true}。
+     * 因此不需要"传 false 就改回 true"这类补救逻辑，而是<b>从数据模型上就不给它存在的可能</b>
+     * （{@code user} 表刻意没有 {@code audit_notify} 列）。
+     * <b>这比"存了再强制改回"更可靠</b>：后者一旦有别的代码路径直接写库就会破防。
+     *
+     * <p><b>② 部分更新语义（{@code null} = 不改）</b>：
+     * 请求里没出现的字段保持原值，<b>不重置为默认值</b>。
+     * 若按"未传即 false"处理，前端只想关掉点赞通知时会连带把收藏、评论通知一起关掉 ——
+     * 用户没做过的操作却产生了效果，这是最让人困惑的一类 bug。
+     * （接口文档 3.1.9 的示例 {@code { "likeNotify": false, "favoriteNotify": true }}
+     * 也只传了两个字段，与此语义一致。）
+     *
+     * <p><b>③ 只更新传了值的列</b>：MyBatis-Plus 的 {@code updateById} 默认忽略 null 字段，
+     * 正好与部分更新语义吻合，因此只需把"要改的字段"塞进实体即可。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void updatePrivacy(PrivacySettingRequest request) {
+        Long userId = UserContext.requireUserId();
+
+        // 确认用户存在（token 有效但账号已注销的边界情形）
+        User exist = userMapper.selectById(userId);
+        if (exist == null) {
+            log.warn("更新通知偏好时用户不存在（可能已注销）：userId={}", userId);
+            throw new BizException(ErrorCode.NOT_FOUND, "用户不存在或已注销");
+        }
+
+        User update = new User();
+        update.setId(userId);
+
+        int changed = 0;
+        if (request.getLikeNotify() != null) {
+            update.setLikeNotify(toFlag(request.getLikeNotify()));
+            changed++;
+        }
+        if (request.getFavoriteNotify() != null) {
+            update.setFavoriteNotify(toFlag(request.getFavoriteNotify()));
+            changed++;
+        }
+        if (request.getCommentNotify() != null) {
+            update.setCommentNotify(toFlag(request.getCommentNotify()));
+            changed++;
+        }
+
+        // ⚠️ 刻意不处理 request.getAuditNotify()：
+        //    审核类通知恒为开启（FR-NOTI-005），无论传什么都不改变任何状态。
+        //    这里不写"if (auditNotify == false) 就怎样"的分支 —— 没有分支才是最强的保证。
+
+        if (changed == 0) {
+            // 一个可改字段都没传（例如只传了 auditNotify，或传了空对象）。
+            // 不视为错误：调用方可能只是想"确保审计通知是开的"，此时无需任何写入。
+            log.info("通知偏好未发生变化（请求中无可改字段）：userId={}", userId);
+            return;
+        }
+
+        userMapper.updateById(update);
+        log.info("更新通知偏好：userId={}, 变更字段数={}（审核通知恒定开启，不参与更新）", userId, changed);
+    }
+    /**
+     * {@code Boolean} → 数据库 {@code TINYINT(1)}（{@code 1}/{@code 0}）。
+     *
+     * <p>显式转换而不是直接塞 {@code Boolean}：实体字段是 {@code Integer}，
+     * 让"存进库的到底是什么"在代码里可见，避免依赖框架的隐式类型转换。
+     */
+    private Integer toFlag(Boolean value) {
+        return Boolean.TRUE.equals(value) ? 1 : 0;
     }
 }
