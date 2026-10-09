@@ -1,11 +1,12 @@
 # backend 目录索引
 
-> 本文件是后端编码的**施工图 + 进度清单**。文件已全部建好（内容为空），按本表逐个实现即可。
+> 本文件是后端编码的**施工图 + 进度清单**。阶段一与阶段二的骨架已全部实现，
+> 其余模块按本表逐个实现即可（当前为 0 字节占位文件的，状态列为 ⬜）。
 > 配套文档：《项目结构文档.md》（职责边界与命名规范）、《接口文档.md》（接口契约）、《数据库设计.md》（表结构）。
 >
 > **阅读约定**：表中用**短类名**书写（如 `AuthService`），实际文件为 `AuthService.java`。
-> 全部 **179 个文件**（main/java 163 · main/resources 7 · test/java 9）已建好且为空，
-> 仅 `application.yml`、`application-dev.yml`、`application-local.yml.example` 三个配置文件保留了内容。
+> 当前共 **226 个文件**（main/java **191** · main/resources **7** · test/java **28**）。
+> ⚠️ 本行数字会随开发变化，**以目录实际统计为准**（上一版写 179/163/9，已过时）。
 
 ---
 
@@ -30,7 +31,7 @@
 | `common/result/Result.java` | 统一响应 `{code, message, data}` | 接口文档 1.2 | ⬜ |
 | `common/result/CursorResult.java` | 游标分页 `{list, nextCursor, hasMore}`（信息流用） | 接口文档 1.1 | ⬜ |
 | `common/result/PageResult.java` | 普通分页 `{list, total, page, size}`（管理端用） | 接口文档 1.1 | ⬜ |
-| `common/exception/ErrorCode.java` | 错误码枚举（15 个，与接口文档 1.3 节一一对应） | 接口文档 1.3 | ⬜ |
+| `common/exception/ErrorCode.java` | 错误码枚举（**18 个**：0 / 10001-10008 / 20001-20007 / 500，与接口文档 1.3 节逐条一致） | 接口文档 1.3 | ✅ |
 | `common/exception/BizException.java` | 业务异常（Service 抛，Controller 不 catch） | 流程文档 4.2 | ⬜ |
 | `common/exception/GlobalExceptionHandler.java` | 全局兜底（**兜底分支不返回 e.getMessage()**，防泄露内部结构） | NFR-S-002 | ⬜ |
 | `common/redis/CacheKeys.java` | 缓存 key 常量（防散落） | — | ⬜ |
@@ -89,7 +90,7 @@
 | `NotificationController.java` | 3.7 通知列表/未读数/标记已读 | 4 | ⬜ |
 | `AuditController.java` | 3.8 审核队列/详情/处置/理由模板 | 4 | ⬜ |
 | `WordController.java` | 3.9 敏感词增删改查/正则测试 | 5 | ⬜ |
-| `AiController.java` | 3.10 AI 配置/识别结果/误判标记 | 5 | ⬜ |
+| `AiController.java` | 3.10 AI 配置/识别结果/误判标记（**共 4 个接口**，早期误记为 5） | 4 | ⬜ |
 | `AdminController.java` | 3.11 用户管理/状态/操作日志/参数配置 | 5 | ⬜ |
 | `SchoolController.java` | 3.12 ⭐ 学校列表（公开）+ 管理端增改启停 | 4 | ✅ |
 
@@ -101,9 +102,9 @@
 
 | 接口 | 实现 | 职责 | 核心难点 | 状态 |
 |---|---|---|---|---|
-| `AuthService` | `AuthServiceImpl` | 注册登录、**⭐ 匿名身份生成** | 贴内稳定 + 跨贴重随机 + 贴内不撞名 | ⬜ |
-| `UserService` | `UserServiceImpl` | 个人中心、改密、隐私设置 | **出参不含 phone** | ⬜ |
-| `UploadService` | `UploadServiceImpl` | ⭐ 图片处理 | **EXIF 剥离 + MIME 校验 + 缩略图** | ⬜ |
+| `AuthService` | `AuthServiceImpl` | 注册登录、**⭐ 匿名身份生成** | 贴内稳定 + 跨贴重随机 + 贴内不撞名 | ✅ |
+| `UserService` | `UserServiceImpl` | 个人中心、改密、隐私设置、我的树洞 | **出参不含 phone**；改密**原密码校验先于强度校验** | ✅ |
+| `UploadService` | `UploadServiceImpl` | ⭐ 图片处理 | **EXIF 剥离 + MIME 校验 + 缩略图** | ✅ |
 | `PostService` | `PostServiceImpl` | ⭐ 发帖主流程 | 检测 → 落库 → 异步 AI（**AI 不在主链路**） | ⬜ |
 | `CommentService` | `CommentServiceImpl` | 评论与二级回复 | **层级只允许两级** | ⬜ |
 | `InteractionService` | `InteractionServiceImpl` | 点赞收藏 | **去重键为 `user_id`**（BR-024） | ⬜ |
@@ -116,13 +117,16 @@
 | `AiAuditService` | `AiAuditServiceImpl` | ⭐ AI 内容识别 | **接口抽象 + 降级** | ⬜ |
 | `AiReplyService` | `AiReplyServiceImpl` | ⭐ AI 暖心回复 | **降级 + 强制标识** | ⬜ |
 | `AdminService` | `AdminServiceImpl` | 用户管理、参数配置 | 手机号脱敏；**禁止处置管理员** | ⬜ |
-| `OperationLogService` | `OperationLogServiceImpl` | ⭐ 操作日志写入统一入口 | **只增不改不删** | ⬜ |
+| `OperationLogService` | `OperationLogServiceImpl` | ⭐ 操作日志写入统一入口 | **只增不改不删** | ✅（切面阶段二提前完成） |
+| `SchoolService` | `SchoolServiceImpl` | ⭐ 学校白名单（公开列表 + 管理端增删启停） | **必须拦截"停用最后一所"**；数据源唯一 | ✅ |
+| `IdentityView` | —（值对象） | 匿名身份的对外视图 | **不含 userId** | ✅ |
 
-> **共 16 组「接口 + 实现」= 32 个文件。**
+> **共 18 个 `service/` 接口 + 17 个 `impl/`（含 `IdentityView` 值对象）+ 2 个辅助类（`UserContext` 等不在此表）= 37 个文件。**
+> 已完成 6 个（`Auth` / `User` / `Upload` / `OperationLog` / `School` / `IdentityView`），其余 12 个为阶段三～五。
 
 ---
 
-## 七、数据访问层 `mapper/`（13 张表各一个）
+## 七、数据访问层 `mapper/`（14 张表各一个）
 
 | 文件 | 对应表 | 状态 |
 |---|---|---|
@@ -144,7 +148,7 @@
 
 ---
 
-## 八、实体类 `entity/`（13 个，与 13 张表一一对应）
+## 八、实体类 `entity/`（14 个，与 14 张表一一对应）
 
 | 文件 | 对应表 | 备注 | 状态 |
 |---|---|---|---|
@@ -170,14 +174,14 @@
 
 > **⚠️ 本目录是"用户端零身份泄露"这条硬需求的落点。写 DTO 前先问自己：这个字段是不是身份信息？**
 
-### 9.1 入参 `dto/request/`（15 个）
+### 9.1 入参 `dto/request/`（18 个）
 
 | 文件 | 用于接口 | 状态 |
 |---|---|---|
-| `RegisterRequest.java` | 3.1.1 注册 | ⬜ |
-| `LoginRequest.java` | 3.1.2 登录 | ⬜ |
-| `ChangePasswordRequest.java` | 3.1.5 修改密码 | ⬜ |
-| `PrivacySettingRequest.java` | 3.1.7 隐私与通知偏好 | ⬜ |
+| `RegisterRequest.java` | 3.1.1 注册 | ✅ |
+| `LoginRequest.java` | 3.1.2 登录 | ✅ |
+| `ChangePasswordRequest.java` | 3.1.5 修改密码（⚠️ 强度校验在 Service 层，不在本 DTO 的 `@Pattern`） | ✅ |
+| `PrivacySettingRequest.java` | **3.1.9** 隐私与通知偏好（早期误写 3.1.7，那里是"我的评论"） | ✅ |
 | `CreatePostRequest.java` | 3.4.1 发布树洞 | ⬜ |
 | `UpdatePostRequest.java` | 3.4.2 编辑帖子 | ⬜ |
 | `CreateCommentRequest.java` | 3.5.1 发表评论 | ⬜ |
@@ -190,7 +194,7 @@
 | `UserStatusRequest.java` | 3.11.2 禁言/封禁/解禁 | ⬜ |
 | `ParamConfigRequest.java` | 3.11.5 修改参数配置 | ⬜ |
 
-### 9.2 出参 `dto/response/`（23 个）
+### 9.2 出参 `dto/response/`（27 个）
 
 | 文件 | 用于接口 | 关键约束 | 状态 |
 |---|---|---|---|
@@ -274,19 +278,37 @@
 
 ---
 
-## 十三、测试 `src/test/java/`（9 个，都是核心验证）
+## 十三、测试 `src/test/java/`（28 个文件；已实现 18 个类共 178 项）
 
 | 文件 | 验证什么 | 对应测试项 | 状态 |
 |---|---|---|---|
-| `filter/AcAutomatonTest.java` | ⭐ 多模式命中 + **失败指针正确性** + 边界 | — | ⬜ |
-| `filter/TextNormalizerTest.java` | ⭐ 全角/间隔符/大小写/拼音归一化 | `T-WORD-002/003` | ⬜ |
-| `filter/WordFilterPerfTest.java` | ⭐ **性能对比实验（论文数据来源）** | `T-WORD-008` | ⬜ |
-| `service/AnonymousIdentityTest.java` | ⭐ 贴内稳定 + 跨贴重随机 + 贴内不撞名 | `T-ANON-001/002/003` | ⬜ |
-| `service/NoIdentityLeakTest.java` | ⭐⭐ **用户端接口零身份字段断言（最重要）** | `T-ANON-010/011` | ⬜ |
-| `service/LikeDedupTest.java` | ⭐ 换匿名身份后仍不能重复点赞 | `T-INT-002` | ⬜ |
-| `service/UploadExifTest.java` | ⭐ EXIF 剥离（含 GPS 的图片） | `T-ANON-030` | ⬜ |
-| `service/AiDegradeTest.java` | ⭐ AI 不可用时降级不阻断发布 | `T-AI-004` | ⬜ |
-| `task/DestroyIdempotentTest.java` | ⭐ TTL 销毁幂等（重复执行只销毁一次） | `T-TTL-004` | ⬜ |
+| `support/TestUploadDir.java` | 测试专用上传目录（`@TestUploadDir` 注解） | — | ✅ |
+| `support/ExifJpegBuilder.java` + `ExifJpegBuilderTest.java` | ⭐ 手工组装带 GPS 的 JPEG，并**先证明测试图真含 GPS**（否则剥离测试是假测试） | `T-ANON-030` | ✅ 3/3 |
+| `ai/DeepSeekProbeTest.java` | AI 服务调通 + 配置自检（含"源码不得硬编码 Key"断言） | — | ✅ 4/4 |
+| `dto/request/RegisterRequestValidationTest.java` | 注册请求注解校验（密码边界 8/20） | — | ✅ 5/5 |
+| `controller/RegisterApiTest.java` | 注册端到端（`agreed` 必须 true / 手机号唯一 / 即返 token） | — | ✅ 9/9 |
+| `controller/LoginApiTest.java` | ⭐ 防账号枚举 + 失败锁定 | `FR-ACC-008` | ✅ 11/11 |
+| `controller/LogoutApiTest.java` | ⭐ 黑名单摘要（SHA-256）+ TTL + 会话独立（jti） | — | ✅ 11/11 |
+| `controller/UserMeApiTest.java` | `/user/me` 脱敏 + 三类计数口径 | `NFR-S-009` | ✅ 11/11 |
+| `controller/ChangePasswordApiTest.java` | 改密：新旧密码行为互换 + ⭐ **原密码错误优先于强度校验** | — | ✅ 14/14 |
+| `controller/PrivacyApiTest.java` | ⭐ 审核通知不可关（数据模型层）+ 部分更新语义 | `FR-NOTI-005` | ✅ 15/15 |
+| `controller/MyPostsApiTest.java` | 我的树洞：计数与列表一致 + 全状态可见 + 游标分页 | — | ✅ 11/11 |
+| `controller/AnonymousApiTest.java` | 匿名身份 HTTP 层：候选不落库 / exclude / 限流 | `T-ANON-001/002/003` | ✅ 13/13 |
+| `controller/UploadApiTest.java` | ⭐⭐ **EXIF 剥离（读回落盘文件验证）** + MIME 伪造 + 服务端命名（**取代原 `service/UploadExifTest`**） | `T-ANON-030/032` | ✅ 13/13 |
+| `controller/SchoolApiTest.java` | 学校列表：匿名可访问 + `id` 即 `school` 表主键 | — | ✅ 9/9 |
+| `controller/SchoolAdminApiTest.java` | 学校管理端：权限 / trim 判重 / **停用最后一所被拒** / 操作日志 | — | ✅ 13/13 |
+| `service/impl/SchoolServiceImplBoundaryTest.java` | 学校列表边界（Mockito 伪造 Mapper） | — | ✅ 7/7 |
+| `service/AnonymousIdentityTest.java` | ⭐ 贴内稳定 + 跨贴重随机 + 贴内不撞名 | `T-ANON-001/002/003` | ✅ 14/14 |
+| `mapper/DataLayerTest.java` | 数据层映射 + 唯一索引 + 逻辑删除 | — | ✅ 14/14 |
+| `mapper/LogicDeleteTest.java` | ⭐ 逻辑删除自动过滤 | — | ✅ 1/1 |
+| `filter/AcAutomatonTest.java` | ⭐ 多模式命中 + **失败指针正确性** + 边界 | — | ⬜ **0 字节占位** |
+| `filter/TextNormalizerTest.java` | ⭐ 全角/间隔符/大小写/拼音归一化 | `T-WORD-002/003` | ⬜ **0 字节占位** |
+| `filter/WordFilterPerfTest.java` | ⭐ **性能对比实验（论文数据来源）** | `T-WORD-008` | ⬜ **0 字节占位** |
+| `service/NoIdentityLeakTest.java` | ⭐⭐ **用户端接口零身份字段断言（最重要）** | `T-ANON-010/011` | ⬜ **0 字节占位** |
+| `service/LikeDedupTest.java` | ⭐ 换匿名身份后仍不能重复点赞 | `T-INT-002` | ⬜ **0 字节占位** |
+| `service/UploadExifTest.java` | ~~EXIF 剥离~~ | — | ⬜ **0 字节占位，已被 `controller/UploadApiTest` 取代，阶段六清理** |
+| `service/AiDegradeTest.java` | ⭐ AI 不可用时降级不阻断发布 | `T-AI-004` | ⬜ **0 字节占位** |
+| `task/DestroyIdempotentTest.java` | ⭐ TTL 销毁幂等（重复执行只销毁一次） | `T-TTL-004` | ⬜ **0 字节占位** |
 
 ---
 
@@ -294,9 +316,9 @@
 
 | 文件 | 职责 | 关联文档 | 状态 |
 |---|---|---|---|
-| `mapper/PostMapper.xml` | 过滤链 SQL / 搜索 SQL / 计数回写 SQL | 数据库设计 | ⬜ |
+| `mapper/PostMapper.xml` | ⚠️ **当前为空（仅 namespace 骨架）**：原计划的过滤链/搜索/计数回写 SQL 改用 `LambdaQueryWrapper` 实现；空文件会导致 MyBatis 启动失败，故保留骨架 | 项目结构文档 | ✅ 骨架（按设计保持为空） |
 | `pinyin/pinyin.txt` | 汉字→拼音映射表 | 流程文档 5.3 | ⬜ |
-| `sql/schema.sql` | **13 张表 DDL**（`CREATE TABLE IF NOT EXISTS` 幂等） | 数据库设计 第二章 | ⬜ |
+| `sql/schema.sql` | **14 张表 DDL**（`CREATE TABLE IF NOT EXISTS` 幂等，第 14 张为阶段二新增的 `school`） | 数据库设计 第二章 | ✅ |
 | `sql/seed.sql` | 种子数据（管理员 / 敏感词库 / 危机资源，`INSERT IGNORE` 幂等） | 数据库设计 第六章 | ⬜ |
 
 > **`schema.sql` 是最该优先完成的**：内容可从《数据库设计.md》第二章整段复制，改 `CREATE TABLE` 为 `CREATE TABLE IF NOT EXISTS` 即可。
@@ -345,13 +367,14 @@ $bytes = $resp.RawContentStream.ToArray()
 
 | 顺序 | 做什么 | 为什么 | 状态 |
 |---|---|---|---|
-| 1 | `sql/schema.sql` + `sql/seed.sql` | 后端一切的起点；**MySQL 服务需先启动**（需管理员权限） | ✅ schema.sql 已完成（13 张表） |
+| 1 | `sql/schema.sql` + `sql/seed.sql` | 后端一切的起点；**MySQL 服务需先启动**（需管理员权限） | ✅ schema.sql 与 seed.sql 均已完成（14 张表，重复执行幂等） |
 | 2 | `common/result/*` + `common/exception/*` | 所有接口的返回格式基础 | ✅ 已完成 |
 | 3 | 启动类 + `config/*`（Web/Redis/Knife4j） | 框架能力就位，能跑起来 | ✅ 已完成 |
-| 4 | `entity/*` + `enums/*` + `mapper/*` | 数据层就位 | ⬜ 下一步 |
-| 5 | 按接口文档 3.1 → 3.2 → 3.3 顺序实现 | 先打通"注册登录 → 上传 → 匿名身份" | ⬜ |
-| 6 | `filter/*`（**最难点，放精力最充沛时做**） | 第 4 周再做 | ⬜ |
-| 7 | `ai/*` + `task/*` | 第 5 周再做 | ⬜ |
+| 4 | `entity/*` + `enums/*` + `mapper/*` | 数据层就位 | ✅ 已完成（14 entity / 13 enums / 14 mapper） |
+| 5 | 按接口文档 3.1 → 3.2 → 3.3 → 3.12 顺序实现 | 先打通"注册登录 → 资料 → 上传 → 匿名身份 → 学校" | ✅ **阶段二已完成（16 个接口）** |
+| 6 | `filter/*`（**最难点，放精力最充沛时做**） | 阶段四做 | ⬜ |
+| 7 | `ai/*` + `task/*` | 阶段五做 | ⬜ |
+| 8 | 阶段三：帖子 + 评论互动 + 信息流 | 核心业务闭环（3.4 / 3.5 共 11 个接口） | ⬜ 下一步 |
 
 **当前已可运行**：
 
@@ -361,11 +384,16 @@ cd backend && mvn spring-boot:run
 # 接口文档： http://localhost:8080/api/v1/doc.html （Knife4j）
 ```
 
+**当前测试状态**：`mvn test` → **18 个测试类 / 178 项全部通过**（阶段一 + 阶段二）。
+另有 8 个 0 字节占位测试类（`AcAutomatonTest` / `TextNormalizerTest` / `WordFilterPerfTest` /
+`NoIdentityLeakTest` / `LikeDedupTest` / `UploadExifTest` / `AiDegradeTest` / `DestroyIdempotentTest`），
+它们**不含任何用例**，属阶段四～六待实现；`UploadExifTest` 的职责已由 `controller/UploadApiTest` 承担。
+
 ---
 
 ## 十六、四条跨模块硬约束（写代码前必读）
 
 1. **敏感词检测**只调 `WordFilterService.check(text)`，不许手写关键词遍历。
 2. **AI 调用**只调 `AiAuditService` / `AiReplyService`，不许在业务 Service 里直接写 HTTP。
-3. **操作日志**只走 `@OperationLog` 注解 + AOP，不许手工 insert `operation_log`。
+3. **操作日志**只走 `@LogOperation` 注解 + AOP，不许手工 insert `operation_log`。
 4. **匿名身份**只调 `AuthService.getOrCreateIdentity(postId, userId)`，不许自己随机昵称。

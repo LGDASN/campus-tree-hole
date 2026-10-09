@@ -148,4 +148,26 @@
         </plugins>
     </build>
 
+    <!--
+      ============================================================================
+       仅在需要把构建产物放到项目外时启用（例如本机 target/ 被占用或无写权限）
+      ============================================================================
+       用法：
+         mvn -Pverify-out test-compile -Dtreehole.build.dir="D:/tmp/treehole-build"
+       不传 treehole.build.dir 时回落到系统临时目录。
+       ⚠️ 日常开发不要启用本 profile —— 默认的 target/ 才与 IDE 和
+          .gitignore（已忽略 target/）的预期一致。
+    -->
+    <profiles>
+        <profile>
+            <id>verify-out</id>
+            <build>
+                <directory>${treehole.build.dir}</directory>
+            </build>
+            <properties>
+                <treehole.build.dir>${java.io.tmpdir}/treehole-build</treehole.build.dir>
+            </properties>
+        </profile>
+    </profiles>
+
 </project>

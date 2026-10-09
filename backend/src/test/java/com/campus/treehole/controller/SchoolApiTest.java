@@ -177,20 +177,43 @@ class SchoolApiTest {
     }
 
     @Test
-    @DisplayName("⭐ id 是 1..N 连续序号（无空洞）")
-    void idsAreSequentialFromOne() throws Exception {
+    @DisplayName("⭐⭐ id 就是 school 表主键：唯一、正数、升序（不是 1..N 配置序号）")
+    void idsAreRealPrimaryKeys() throws Exception {
         JsonNode data = call(false).path("data");
 
         List<Integer> ids = new ArrayList<>();
         data.forEach(n -> ids.add(n.path("id").asInt()));
 
-        // 过滤空项后重新连续编号 —— 保证前端拿到 1..N 而不是带空洞的序号
-        for (int i = 0; i < ids.size(); i++) {
-            assertEquals(i + 1, ids.get(i),
-                    "id 应为 1..N 连续序号，实际 " + ids);
+        // ---- ① id 唯一且为正数（契约的全部要求）----
+        Set<Integer> unique = new HashSet<>(ids);
+        assertEquals(ids.size(), unique.size(), "id 必须唯一，实际 " + ids);
+        assertTrue(ids.stream().allMatch(id -> id > 0), "id 应为正整数（数据库主键），实际 " + ids);
+
+        // ---- ② 升序（前端下拉框顺序稳定）----
+        List<Integer> sorted = new ArrayList<>(ids);
+        sorted.sort(Integer::compareTo);
+        assertEquals(sorted, ids, "id 应升序返回（school 表按 id 排序），实际 " + ids);
+
+        // ---- ③ ⭐ 关键：与 school 表主键逐一对应 ----
+        //    这里刻意**不断言 id == 下标 + 1**：id 是数据库主键，
+        //    "停用某校后它从列表消失"会在列表里留下 id 空洞（这是正确行为，
+        //    因为"停用项不返回"与"id 重新编号"是两件事，后者会让历史数据对不上）。
+        //    早期版本断言过 1..N 连续 —— 那只是因为 seed 恰好只有一所 id=1 的学校
+        //    而偶然成立，属于**错误的不变量**，管理端一停用/新增就会假失败。
+        for (JsonNode n : data) {
+            Integer id = n.path("id").asInt();
+            String name = n.path("name").asText();
+
+            var rows = schoolMapper.selectList(new LambdaQueryWrapper<School>()
+                    .eq(School::getId, id.longValue()));
+            assertEquals(1, rows.size(), "⭐ id=" + id + " 应能在 school 表中唯一命中一行");
+            assertEquals(name, rows.get(0).getName(),
+                    "⭐ id=" + id + " 对应的库内校名应与响应一致");
+            assertEquals(1, rows.get(0).getEnabled().intValue(),
+                    "⭐ 公开列表只能返回启用中的学校（id=" + id + " 是停用项，不该出现）");
         }
 
-        System.out.println("[schools] ✅ id 连续：1.." + ids.size() + " → " + ids);
+        System.out.println("[schools] ✅ id = school 表主键：唯一 / 正数 / 升序，且与库内主键逐一对应 → " + ids);
     }
 
     // ==================================================================================

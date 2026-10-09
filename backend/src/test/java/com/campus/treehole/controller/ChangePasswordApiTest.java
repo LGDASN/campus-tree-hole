@@ -2,7 +2,12 @@ package com.campus.treehole.controller;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.campus.treehole.entity.User;
+import com.campus.treehole.mapper.CommentMapper;
+import com.campus.treehole.mapper.LikeRecordMapper;
+import com.campus.treehole.mapper.PostImageMapper;
+import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.mapper.UserMapper;
+import com.campus.treehole.service.impl.UserServiceImpl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.AfterEach;
@@ -23,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
@@ -47,6 +53,11 @@ class ChangePasswordApiTest {
     @Autowired private MockMvc mockMvc;
     @Autowired private ObjectMapper objectMapper;
     @Autowired private UserMapper userMapper;
+    @Autowired private com.campus.treehole.mapper.AnonymousIdentityMapper identityMapper;
+    @Autowired private PostMapper postMapper;
+    @Autowired private PostImageMapper postImageMapper;
+    @Autowired private CommentMapper commentMapper;
+    @Autowired private LikeRecordMapper likeRecordMapper;
     @Autowired private PasswordEncoder passwordEncoder;
     @Autowired private com.campus.treehole.common.redis.CacheUtil cacheUtil;
 
@@ -54,6 +65,24 @@ class ChangePasswordApiTest {
     private static final String PHONE = "13944440001";
     private static final String OLD_PWD = "abc12345";
     private static final String NEW_PWD = "xyz98765";
+    /** 刻意错误且长度合法的密码，用于"原密码错误"类用例 */
+    private static final String WRONG_MAX_PWD = "wrongpass9";
+
+    /**
+     * 本类显式构造 Service，用来做<b>业务层</b>用例（如"原密码错 + 新密码弱"的顺序验证）。
+     *
+     * <p>⚠️ 不能靠 {@code @Autowired UserService}：那拿到的是 Spring 代理，
+     * 而本类测的正是"注解层与业务层谁先执行"，直连实现类才能精确控制调用入口。
+     * 因为构造需要真实依赖，构造放在 {@link #setUp()} 里（字段注入完成后），
+     * 不能放在测试类的构造器里 —— 那时 {@code @Autowired} 字段都还是 null。
+     */
+    private UserServiceImpl userService;
+
+    @BeforeEach
+    void setUp() {
+        userService = new UserServiceImpl(userMapper, identityMapper, postMapper,
+                postImageMapper, commentMapper, likeRecordMapper, passwordEncoder);
+    }
 
     @BeforeEach
     @AfterEach
@@ -218,11 +247,63 @@ class ChangePasswordApiTest {
     // ==================================================================================
 
     @Test
-    @DisplayName("新密码强度不足被拒（10001）")
+    @DisplayName("⭐ 原密码错误 + 新密码强度不足 → 返回 10005（不是 10001）")
+    void wrongOldPasswordWinsOverWeakNewPassword() throws Exception {
+        // ⭐ 本用例锁住一条安全不变量：原密码校验必须排在强度校验之前。
+        //    若有人把 @Pattern 加回 ChangePasswordRequest，@Valid 会抢在原密码比对前执行，
+        //    本用例立刻失败（返回 10001）—— 这就是它的价值。
+        String token = registerAndGetToken();
+        String hashBefore = dbUser().getPasswordHash();
+
+        // 组合 1：原密码错 + 新密码纯字母（强度不足）
+        JsonNode r1 = changePassword(token, WRONG_MAX_PWD, "abcdefghij");
+        assertEquals(10005, r1.path("code").asInt(),
+                "⭐ 原密码错误必须优先返回 10005，而不是被 @Valid 的强度校验抢成 10001；实际：" + r1);
+
+        // 组合 2：原密码错 + 新密码纯数字（强度不足）
+        JsonNode r2 = changePassword(token, WRONG_MAX_PWD, "1234567890");
+        assertEquals(10005, r2.path("code").asInt(),
+                "⭐ 原密码错误必须优先返回 10005；实际：" + r2);
+
+        // 组合 3：原密码错 + 新密码含空格（不符合 \\S 口径）
+        JsonNode r3 = changePassword(token, WRONG_MAX_PWD, "abc 1234");
+        assertEquals(10005, r3.path("code").asInt(),
+                "⭐ 原密码错误必须优先返回 10005；实际：" + r3);
+
+        // 密码始终不得被修改
+        assertEquals(hashBefore, dbUser().getPasswordHash(), "⭐ 以上用例都不得改动密码哈希");
+        assertEquals(0, login(OLD_PWD).path("code").asInt(), "旧密码应仍有效");
+
+        // ---- 业务层直连对照：注解层被绕过时，顺序同样成立且返回 10005 ----
+        //    （证明"顺序"不是靠 HTTP 路径的偶然，而是写在 Service 里的）
+        Long uid = dbUser().getId();
+        com.campus.treehole.dto.request.ChangePasswordRequest req =
+                new com.campus.treehole.dto.request.ChangePasswordRequest();
+        req.setOldPassword(WRONG_MAX_PWD);
+        req.setNewPassword("abcdefghij");
+
+        com.campus.treehole.security.UserContext.set(
+                new com.campus.treehole.security.CurrentUser(uid, "user", "演示大学"));
+        try {
+            userService.changePassword(req);
+            fail("业务层也应先判原密码（原密码错时不应走到强度校验）");
+        } catch (com.campus.treehole.common.exception.BizException e) {
+            assertEquals(10005, e.getErrorCode().getCode(),
+                    "⭐ Service 层同样必须原密码优先（10005）；实际：" + e.getErrorCode());
+        } finally {
+            com.campus.treehole.security.UserContext.clear();
+        }
+
+        System.out.println("[chpwd] ⭐⭐ 通过：原密码错误优先于强度校验（HTTP 层与业务层均为 10005）");
+    }
+
+    @Test
+    @DisplayName("新密码强度不足被拒（10001，原密码正确）")
     void weakNewPasswordRejected() throws Exception {
         String token = registerAndGetToken();
 
         // 长度不足 / 纯字母 / 纯数字 / 超长（>20）
+        // ⚠️ 这一组刻意用**正确的原密码**：只有原密码通过后，强度校验才应该生效。
         record Case(String pwd, String desc) {}
         var cases = java.util.List.of(
                 new Case("abc123", "不足 8 位"),

@@ -5,6 +5,7 @@ import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
 import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.common.util.MaskUtil;
+import com.campus.treehole.common.validation.PasswordPolicy;
 import com.campus.treehole.dto.request.ChangePasswordRequest;
 import com.campus.treehole.dto.request.PrivacySettingRequest;
 import com.campus.treehole.dto.response.MyPostItemResponse;
@@ -172,9 +173,18 @@ public class UserServiceImpl implements UserService {
      *   <li><b>先验原密码</b> —— 失败立刻返回 {@code 10005}，<b>不泄露新密码是否合法</b>。
      *       若把新密码校验放前面，攻击者就能在不通过原密码验证的情况下，
      *       用错误码差异探测"这个账号的新密码规则是否被改动过"（信息量虽小，但没有理由给）</li>
+     *   <li><b>再校新密码强度</b> —— 见下方"为什么强度校验必须在业务层"</li>
      *   <li>校验新旧密码不同</li>
      *   <li>BCrypt 哈希后落库</li>
      * </ol>
+     *
+     * <p><b>⭐⭐ 为什么强度校验必须在业务层、不能只靠 {@code @Valid}</b>：
+     * 注解校验在进入 Controller 方法体<b>之前</b>执行，
+     * 因此 {@code ChangePasswordRequest} 上的强度约束会抢在原密码比对之前生效 ——
+     * "原密码错 + 新密码纯字母"会返回 {@code 10001} 而不是 {@code 10005}，
+     * 攻击者无需知道原密码就能探测密码规则（错误码差异就是信噪比很高的信号）。
+     * 因此强度校验下移到本方法第 2 步，规则实现在
+     * {@link PasswordPolicy#validateNewPassword(String)}（与注册同一份，不会漂移）。
      *
      * <p><b>⚠️ 不更新 token，也不拉黑现有 token</b>：见接口注释的取舍说明。
      * 前端在改密成功后应引导用户沿用当前会话或重新登录，两种都可用。
@@ -197,14 +207,18 @@ public class UserServiceImpl implements UserService {
             throw new BizException(ErrorCode.LOGIN_FAILED, "原密码错误");
         }
 
-        // ---- 2. 新旧密码不能相同 ----
+        // ---- 2. 再校新密码强度（⭐ 位置即安全：必须在原密码通过之后）----
+        //    规则与注册同一份实现，见 PasswordPolicy（文档 3.1.5 的口径：8-20、含字母与数字）
+        PasswordPolicy.validateNewPassword(request.getNewPassword());
+
+        // ---- 3. 新旧密码不能相同 ----
         // 注意：这里比对的是**明文入参**，不比对哈希。BCrypt 每次加盐，同一密码的哈希也不同，
         // 用哈希比对永远不相等，会漏掉"改成了同一个密码"这种情况。
         if (request.getOldPassword().equals(request.getNewPassword())) {
             throw new BizException(ErrorCode.PARAM_ERROR, "新密码不能与原密码相同");
         }
 
-        // ---- 3. 落库 ----
+        // ---- 4. 落库 ----
         User update = new User();
         update.setId(userId);
         update.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
@@ -258,15 +272,20 @@ public class UserServiceImpl implements UserService {
             return CursorResult.empty();
         }
 
-        // ---- 2. 第二步查询：按身份查帖子 ----
+        // ---- 2. 第二步查询：按身份查帖子（分页下推到数据库）----
         //
-        // ⚠️ 这里刻意**不写 LIMIT**，也不用 subList 手工截断：
-        //    CursorResult.of() 的契约是"接收未截断的完整列表（已多取一条）"，
-        //    由它统一负责截断、算 hasMore、生成 nextCursor。
-        //    早期版本在这里加了 last("LIMIT size+1") 又手工截断，
-        //    与 CursorResult.of 内部逻辑重复，导致"取了 size+1 条、又被截回 size 条"，
-        //    分页在第 1 页就把 hasMore 判成 false —— 只能翻一页。
-        //    （本接口的查询已用 WHERE 限定到单个用户，结果集天然很小，不依赖 LIMIT 兜底。）
+        // ⭐ 只取 size+1 条：这就是 CursorResult.of() 约定的"多取一条判断 hasMore"。
+        //    早期版本在这里**不写 LIMIT**，有两个问题：
+        //      ① 发帖多的用户每次翻页都会把全部帖子读进内存（"分页"只发生在 Java 侧）；
+        //      ② 注释写着"多取一条"而代码是全量取，注释与实现不一致。
+        //    另一种错法（上一版踩过）是"加了 LIMIT size+1 又在 Java 侧手工 subList 截断"，
+        //    与 CursorResult.of() 内部的截断重复 → hasMore 永远为 false，只能翻一页。
+        //    ✅ 正确分工：**SQL 只负责"多取一条"**（LIMIT size+1），
+        //       **截断 / hasMore / nextCursor 全部交给 CursorResult.of()**（传未截断列表）。
+        //
+        // ⚠️ 这里的 last() 拼接是安全可控的：pageSize 已被 normalizeSize() 收敛到
+        //    1..MAX_PAGE_SIZE，不是用户原样传入的字符串，不存在注入面。
+        //    其余条件仍全部参数化（LambdaQueryWrapper 生成的都是 #{} 占位符）。
         LambdaQueryWrapper<Post> wrapper = new LambdaQueryWrapper<Post>()
                 .in(Post::getAnonymousIdentityId, identityIds)
                 .orderByDesc(Post::getId);
@@ -279,7 +298,9 @@ public class UserServiceImpl implements UserService {
             wrapper.lt(Post::getId, cursor);
         }
 
-        // 多取一条用于判断 hasMore（CursorResult.of 会把它截掉）
+        int limit = pageSize + 1;   // 多取一条用于判断 hasMore（CursorResult.of 会把它截掉）
+        wrapper.last("LIMIT " + limit);
+
         List<Post> posts = postMapper.selectList(wrapper);
         if (posts.isEmpty()) {
             return CursorResult.empty();
@@ -287,9 +308,10 @@ public class UserServiceImpl implements UserService {
 
         // ---- 3. 批量取匿名昵称与图片数（避免 N+1）----
         //
-        // 先按 size 截出"本页 + 多取的那条"用于批量查询（IN 条件只需覆盖要展示的条目），
-        // 再把**未截断**的完整列表交给 CursorResult.of 统一处理。
-        List<Post> fetchScope = posts.subList(0, Math.min(posts.size(), pageSize + 1));
+        // 查询已在 SQL 侧限制为 size+1 条，这里的 subList 只是把"多取的那条"排除在
+        // 批量查询的 IN 条件之外（少传一个 id），**不是**分页截断 ——
+        // 分页截断仍然只由 CursorResult.of() 负责（见下方 return）。
+        List<Post> fetchScope = posts.subList(0, Math.min(posts.size(), pageSize));
         Map<Long, String> nameByIdentity = loadDisplayNames(fetchScope);
         Map<Long, Integer> imageCountByPost = loadImageCounts(fetchScope);
 
@@ -297,7 +319,8 @@ public class UserServiceImpl implements UserService {
                 .map(p -> toItem(p, nameByIdentity, imageCountByPost))
                 .toList();
 
-        // ⭐ 契约要求：传"未截断的完整列表"给 of()，由它负责截断、算 hasMore、生成 nextCursor。
+        // ⭐ 契约要求：传"未截断的完整列表"（含多取的那一条）给 of()，
+        //    由它负责截断、算 hasMore、生成 nextCursor。
         //    不要传已截断的列表 —— 那样 hasMore 永远为 false，只能翻一页。
         return CursorResult.of(all, pageSize, MyPostItemResponse::getPostId);
     }
