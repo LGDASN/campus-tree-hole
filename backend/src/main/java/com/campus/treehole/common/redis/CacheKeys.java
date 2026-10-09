@@ -46,6 +46,17 @@ public final class CacheKeys {
         return "treehole:rate:regenerate:" + userId;
     }
 
+    /**
+     * 图片上传限流：treehole:rate:upload:{userId}。
+     *
+     * <p><b>⭐ 按 userId 而不是 IP</b>：校园网出口 IP 是共享的，
+     * 按 IP 限流会让"同一栋宿舍楼的同学互相影响"—— 一个人刷图，全楼都传不了。
+     * 上传是**人的行为**，不是**网络位置的行为**。
+     */
+    public static String rateUpload(Long userId) {
+        return "treehole:rate:upload:" + userId;
+    }
+
     // ==================== 登录失败锁定（FR-ACC-008） ====================
 
     /**

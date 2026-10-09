@@ -80,7 +80,7 @@
 | `HealthController.java` | 健康检查（验证用） | 1 | ✅ |
 | `AuthController.java` | 3.1 认证与账号（注册 ✅ / 登录 ✅ / 退出 ✅ / 公约） | 3 | ✅ |
 | `UserController.java` | 3.1 个人中心 ✅ / 改密 ✅ / 我的树洞 ✅ / 隐私设置 ✅ / 评论收藏 | 6 | 部分（4/6） |
-| `UploadController.java` | 3.2 上传（含 EXIF 剥离） | 1 | ⬜ |
+| `UploadController.java` | 3.2 上传（含 EXIF 剥离） | 1 | ✅ |
 | `PostController.java` | 3.4 发帖/编辑/删除/详情/列表/搜索 | 6 | ⬜ |
 | `AnonymousController.java` | ⭐ 3.3 匿名身份预览/换一个 | 2 | ✅ |
 | `CommentController.java` | 3.5 评论/回复/删除 | 3 | ⬜ |
