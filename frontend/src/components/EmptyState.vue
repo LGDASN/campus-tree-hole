@@ -26,9 +26,13 @@ defineEmits(['action'])
   align-items: center;
 }
 
+.empty-state :deep(.el-empty__description p) {
+  color: var(--text-3);
+}
+
 .empty-title {
   margin: 8px 0 12px;
   font-size: 15px;
-  color: #606266;
+  color: var(--text-1);
 }
 </style>

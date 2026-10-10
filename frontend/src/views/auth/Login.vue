@@ -1,27 +1,31 @@
 <template>
   <div class="auth-page">
-    <h1 class="auth-title">校园树洞</h1>
-    <p class="auth-subtitle">一个可以放心说话的地方</p>
-    <el-form ref="formRef" :model="form" :rules="rules" size="large" @submit.prevent="handleSubmit">
-      <el-form-item prop="phone">
-        <el-input v-model.trim="form.phone" placeholder="手机号" maxlength="32" clearable />
-      </el-form-item>
-      <el-form-item prop="password">
-        <el-input
-          v-model="form.password"
-          type="password"
-          placeholder="密码"
-          show-password
-          @keyup.enter="handleSubmit"
-        />
-      </el-form-item>
-      <el-button class="auth-submit tap-target" type="primary" :loading="loading" @click="handleSubmit">
-        登录
-      </el-button>
-    </el-form>
-    <div class="auth-links">
-      <router-link to="/register">没有账号？去注册</router-link>
-      <router-link to="/agreement">社区公约与隐私政策</router-link>
+    <div class="auth-brand">
+      <h1 class="auth-title">校园树洞</h1>
+      <p class="auth-subtitle">一个可以放心说话的地方</p>
+    </div>
+    <div class="auth-card">
+      <el-form ref="formRef" :model="form" :rules="rules" size="large" @submit.prevent="handleSubmit">
+        <el-form-item prop="phone">
+          <el-input v-model.trim="form.phone" placeholder="手机号" maxlength="32" clearable />
+        </el-form-item>
+        <el-form-item prop="password">
+          <el-input
+            v-model="form.password"
+            type="password"
+            placeholder="密码"
+            show-password
+            @keyup.enter="handleSubmit"
+          />
+        </el-form-item>
+        <el-button class="auth-submit tap-target" type="primary" :loading="loading" @click="handleSubmit">
+          登录
+        </el-button>
+      </el-form>
+      <div class="auth-links">
+        <router-link to="/register">没有账号？去注册</router-link>
+        <router-link to="/agreement">社区公约与隐私政策</router-link>
+      </div>
     </div>
   </div>
 </template>
@@ -67,31 +71,70 @@ async function handleSubmit() {
 
 <style scoped>
 .auth-page {
-  max-width: 360px;
-  margin: 0 auto;
-  padding: 48px 24px;
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 32px 24px;
+}
+
+.auth-brand {
+  text-align: center;
+  margin-bottom: 28px;
 }
 
 .auth-title {
-  text-align: center;
-  font-size: 24px;
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  margin: 0;
+  background: var(--gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .auth-subtitle {
-  text-align: center;
-  color: #909399;
-  margin-bottom: 32px;
+  color: var(--text-3);
+  font-size: 14px;
+  margin: 8px 0 0;
+  letter-spacing: 1px;
+}
+
+.auth-card {
+  width: 100%;
+  max-width: 360px;
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--ring), var(--shadow-card);
+  border-radius: var(--radius-lg);
+  padding: 24px 20px;
 }
 
 .auth-submit {
   width: 100%;
+  background: var(--gradient);
+  border: none;
+  font-weight: 600;
+  letter-spacing: 2px;
 }
 
 .auth-links {
   display: flex;
   justify-content: space-between;
-  margin-top: 16px;
+  margin-top: 14px;
   font-size: 13px;
-  color: #409eff;
+  color: var(--accent);
+}
+
+.auth-links a {
+  transition: opacity 0.2s ease;
+}
+
+.auth-links a:hover {
+  opacity: 0.75;
 }
 </style>

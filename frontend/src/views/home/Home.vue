@@ -5,7 +5,7 @@
       <el-tag
         v-for="tag in emotionTags.filter((t) => t.value !== 'none')"
         :key="tag.value"
-        :effect="activeTag === tag.value ? 'dark' : 'plain'"
+        :class="{ 'tag-active': activeTag === tag.value }"
         round
         class="tap-target tag-item"
         @click="activeTag = activeTag === tag.value ? '' : tag.value"
@@ -62,23 +62,43 @@ const demoPosts = [
 
 <style scoped>
 .search-input {
-  margin-bottom: 10px;
+  margin-bottom: 12px;
+}
+
+.search-input :deep(.el-input__wrapper) {
+  background: var(--surface);
+  box-shadow: 0 0 0 1px var(--border) inset;
+  border-radius: var(--radius-md);
 }
 
 .tag-row {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
-  margin-bottom: 14px;
+  margin-bottom: 16px;
 }
 
 .tag-item {
   cursor: pointer;
+  --el-tag-bg-color: var(--tag-bg);
+  --el-tag-border-color: transparent;
+  --el-tag-text-color: var(--text-2);
+  transition: transform 0.15s ease, color 0.2s ease, background-color 0.2s ease;
+}
+
+.tag-item:hover {
+  transform: translateY(-1px);
+  color: var(--accent);
+}
+
+.tag-active {
+  --el-tag-bg-color: var(--accent);
+  --el-tag-text-color: var(--accent-contrast);
 }
 
 .feed-hint {
   text-align: center;
-  color: #c0c4cc;
+  color: var(--text-3);
   font-size: 12px;
   margin-top: 20px;
 }

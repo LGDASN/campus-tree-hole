@@ -3,6 +3,7 @@
     <header class="top-bar">
       <router-link to="/home" class="logo tap-target">校园树洞</router-link>
       <div class="top-actions">
+        <ThemeSwitcher />
         <template v-if="userStore.isLoggedIn">
           <el-dropdown @command="handleCommand">
             <span class="user-entry tap-target">{{ userStore.school || '已登录' }}</span>
@@ -29,6 +30,7 @@
 import { useRouter } from 'vue-router'
 import { logout as logoutApi } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
+import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 
 const router = useRouter()
 const userStore = useUserStore()
@@ -66,31 +68,52 @@ async function handleLogout() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 0 16px;
-  height: 52px;
-  background: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+  height: 56px;
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  border-bottom: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--ring);
 }
 
 .logo {
   font-size: 17px;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 1px;
+  background: var(--gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
   display: inline-flex;
   align-items: center;
 }
 
+.top-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .user-entry {
-  color: #606266;
+  color: var(--text-2);
   font-size: 14px;
   cursor: pointer;
   display: inline-flex;
   align-items: center;
   outline: none;
+  transition: color 0.2s ease;
+}
+
+.user-entry:hover {
+  color: var(--text-1);
 }
 
 .login-entry {
-  color: #409eff;
+  color: var(--accent);
   font-size: 14px;
+  font-weight: 600;
   display: inline-flex;
   align-items: center;
 }
@@ -102,12 +125,17 @@ async function handleLogout() {
   width: 56px;
   height: 56px;
   border-radius: 50%;
-  background: #409eff;
-  color: #fff;
+  background: var(--gradient);
+  color: var(--accent-contrast);
   font-size: 28px;
   display: flex;
   align-items: center;
   justify-content: center;
-  box-shadow: 0 4px 12px rgba(64, 158, 255, 0.4);
+  box-shadow: var(--shadow-fab);
+  transition: transform 0.2s ease;
+}
+
+.fab:hover {
+  transform: scale(1.06);
 }
 </style>

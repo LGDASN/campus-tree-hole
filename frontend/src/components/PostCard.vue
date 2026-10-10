@@ -2,7 +2,7 @@
   <article class="post-card" @click="$emit('click', post)">
     <div class="post-head">
       <AnonymousBadge :name="post.displayName" />
-      <el-tag v-if="post.emotionTag && post.emotionTag !== 'none'" size="small" round>
+      <el-tag v-if="post.emotionTag && post.emotionTag !== 'none'" size="small" round class="emotion-tag">
         {{ emotionLabel }}
       </el-tag>
     </div>
@@ -34,11 +34,21 @@ const emotionLabel = computed(() => labelOf(emotionTags, props.post.emotionTag))
 
 <style scoped>
 .post-card {
-  background: #fff;
-  border-radius: 12px;
-  padding: 14px 16px;
-  margin-bottom: 12px;
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--ring), var(--shadow-card);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  margin-bottom: 14px;
   cursor: pointer;
+  transition: transform 0.2s ease, border-color 0.2s ease;
+}
+
+.post-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
 }
 
 .post-head {
@@ -48,9 +58,10 @@ const emotionLabel = computed(() => labelOf(emotionTags, props.post.emotionTag))
 }
 
 .post-content {
-  margin: 10px 0;
+  margin: 12px 0;
   font-size: 15px;
-  line-height: 1.6;
+  line-height: 1.7;
+  color: var(--text-1);
   white-space: pre-wrap;
   word-break: break-word;
 }
@@ -58,29 +69,36 @@ const emotionLabel = computed(() => labelOf(emotionTags, props.post.emotionTag))
 .post-images {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
+  gap: 8px;
 }
 
 .post-image {
   aspect-ratio: 1;
-  background: #f0f1f3;
-  border-radius: 6px;
+  background: var(--tag-bg);
+  border-radius: var(--radius-md);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #c0c4cc;
+  color: var(--text-3);
 }
 
 .post-foot {
   display: flex;
   gap: 16px;
-  margin-top: 10px;
-  color: #909399;
+  margin-top: 12px;
+  color: var(--text-2);
   font-size: 13px;
 }
 
 .post-ttl {
   margin-left: auto;
-  color: #c0c4cc;
+  color: var(--text-3);
+}
+
+.emotion-tag {
+  --el-tag-bg-color: var(--tag-bg);
+  --el-tag-border-color: transparent;
+  --el-tag-text-color: var(--accent);
+  border-radius: 999px;
 }
 </style>

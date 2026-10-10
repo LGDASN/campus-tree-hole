@@ -22,24 +22,31 @@ defineProps({
 .upload-item {
   width: 88px;
   height: 88px;
-  border-radius: 8px;
-  background: #f0f1f3;
+  border-radius: var(--radius-md);
+  background: var(--tag-bg);
   display: flex;
   align-items: center;
   justify-content: center;
-  color: #c0c4cc;
+  color: var(--text-3);
 }
 
 .upload-add {
   font-size: 24px;
-  border: 1px dashed #dcdfe6;
-  background: #fff;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-2);
+  transition: border-color 0.2s ease, color 0.2s ease;
+}
+
+.upload-add:hover {
+  border-color: var(--accent);
+  color: var(--accent);
 }
 
 .upload-hint {
   flex-basis: 100%;
   margin: 4px 0 0;
-  color: #c0c4cc;
+  color: var(--text-3);
   font-size: 12px;
 }
 </style>

@@ -17,6 +17,7 @@
       <header class="admin-top">
         <span class="admin-title">{{ route.meta.title }}</span>
         <div class="admin-actions">
+          <ThemeSwitcher />
           <router-link to="/home" class="back-link tap-target">返回用户端</router-link>
           <el-button text @click="handleLogout">退出登录</el-button>
         </div>
@@ -32,6 +33,7 @@
 import { useRoute, useRouter } from 'vue-router'
 import { logout as logoutApi } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
+import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -57,20 +59,33 @@ async function handleLogout() {
 .admin-aside {
   width: 200px;
   flex-shrink: 0;
-  background: #001529;
-  color: #fff;
+  background: var(--surface-solid);
+  border-right: 1px solid var(--border);
+  transition: background-color 0.3s ease;
 }
 
 .admin-logo {
-  height: 52px;
+  height: 56px;
   display: flex;
   align-items: center;
   justify-content: center;
-  font-weight: 600;
+  font-weight: 700;
+  letter-spacing: 1px;
+  background: var(--gradient);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
 }
 
 .admin-menu {
   border-right: none;
+  /* el-menu 用令牌接管（覆盖 EP 默认/深色变量） */
+  --el-menu-bg-color: transparent;
+  --el-menu-text-color: var(--text-2);
+  --el-menu-hover-bg-color: var(--tag-bg);
+  --el-menu-hover-text-color: var(--text-1);
+  --el-menu-active-color: var(--accent);
+  --el-menu-item-height: 46px;
 }
 
 .admin-main {
@@ -81,29 +96,44 @@ async function handleLogout() {
 }
 
 .admin-top {
-  height: 52px;
+  height: 56px;
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 12px;
   padding: 0 16px;
-  background: #fff;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  border-bottom: 1px solid var(--border);
 }
 
 .admin-title {
   font-weight: 600;
+  color: var(--text-1);
+}
+
+.admin-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .back-link {
-  color: #606266;
+  color: var(--text-2);
   font-size: 13px;
   display: inline-flex;
   align-items: center;
+  transition: color 0.2s ease;
+}
+
+.back-link:hover {
+  color: var(--accent);
 }
 
 .admin-content {
   flex: 1;
-  padding: 16px;
+  padding: 20px 24px;
   overflow: auto;
 }
 </style>

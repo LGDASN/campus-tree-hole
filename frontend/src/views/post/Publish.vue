@@ -1,6 +1,6 @@
 <template>
   <div class="content">
-    <h3>发布树洞</h3>
+    <h3 class="page-title">发布树洞</h3>
     <section class="publish-section">
       <h4>你的匿名身份</h4>
       <AnonymousBadge name="今晚的橘猫" show-refresh />
@@ -24,14 +24,24 @@ import ImageUpload from '@/components/ImageUpload.vue'
 
 <style scoped>
 .publish-section {
-  background: #fff;
-  border-radius: 12px;
-  padding: 14px 16px;
-  margin-bottom: 12px;
+  background: var(--surface);
+  -webkit-backdrop-filter: blur(var(--glass-blur));
+  backdrop-filter: blur(var(--glass-blur));
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--ring), var(--shadow-card);
+  border-radius: var(--radius-lg);
+  padding: 16px;
+  margin-bottom: 14px;
+}
+
+.publish-section h4 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  color: var(--text-1);
 }
 
 .section-hint {
-  color: #c0c4cc;
+  color: var(--text-3);
   font-size: 12px;
   margin: 8px 0 0;
 }

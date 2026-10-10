@@ -41,16 +41,17 @@ const initial = computed(() => (props.name || '匿').slice(0, 1))
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 28px;
-  height: 28px;
+  width: 30px;
+  height: 30px;
   border-radius: 50%;
-  background: #a8abb2;
-  color: #fff;
+  background: var(--gradient);
+  color: var(--accent-contrast);
   font-size: 13px;
+  box-shadow: 0 2px 8px var(--bg-glow-a);
 }
 
 .anon-name {
-  color: #909399;
+  color: var(--text-2);
   font-size: 13px;
 }
 </style>
