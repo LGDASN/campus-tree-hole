@@ -1,6 +1,5 @@
 <template>
   <div class="content">
-    <el-input v-model="keyword" placeholder="搜索树洞（阶段三接入搜索接口）" clearable class="search-input" />
     <div class="tag-row">
       <el-tag
         v-for="tag in emotionTags.filter((t) => t.value !== 'none')"
@@ -23,7 +22,6 @@ import { ref } from 'vue'
 import PostCard from '@/components/PostCard.vue'
 import { emotionTags } from '@/stores/dict'
 
-const keyword = ref('')
 const activeTag = ref('')
 
 const demoPosts = [
@@ -61,16 +59,6 @@ const demoPosts = [
 </script>
 
 <style scoped>
-.search-input {
-  margin-bottom: 12px;
-}
-
-.search-input :deep(.el-input__wrapper) {
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--border) inset;
-  border-radius: var(--radius-md);
-}
-
 .tag-row {
   display: flex;
   flex-wrap: wrap;
