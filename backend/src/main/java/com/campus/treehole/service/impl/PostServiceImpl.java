@@ -24,6 +24,7 @@ import com.campus.treehole.enums.PostStatus;
 import com.campus.treehole.enums.UserStatus;
 import com.campus.treehole.mapper.AnonymousIdentityMapper;
 import com.campus.treehole.mapper.AuditTaskMapper;
+import com.campus.treehole.mapper.CommentMapper;
 import com.campus.treehole.mapper.PostImageMapper;
 import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.mapper.UploadRecordMapper;
@@ -60,6 +61,7 @@ public class PostServiceImpl implements PostService {
 
     private final PostMapper postMapper;
     private final PostImageMapper postImageMapper;
+    private final CommentMapper commentMapper;
     private final AuditTaskMapper auditTaskMapper;
     private final UploadRecordMapper uploadRecordMapper;
     private final AnonymousIdentityMapper anonymousIdentityMapper;
@@ -413,6 +415,129 @@ public class PostServiceImpl implements PostService {
         //    ⭐ 复用而不是重写：归属校验与元数据补全的口径必须与发帖完全一致，
         //       否则会出现"发帖能用的图，编辑时用不了"这类不一致
         insertImages(postId, urls == null ? List.of() : urls, userId);
+    }
+
+    // ==================================================================================
+    //  删除帖子 3.4.3
+    // ==================================================================================
+
+    /**
+     * 删除树洞 —— {@code DELETE /posts/{id}}（3.4.3）。
+     *
+     * <p><b>⭐ 执行顺序即设计</b>：
+     * <ol>
+     *   <li><b>先判"物理上是否存在"</b>（绕过 {@code @TableLogic}）——
+     *       这是 {@code 10004} 与 {@code 20002} 能区分开的前提</li>
+     *   <li>再判"是否已删除 / 已销毁"</li>
+     *   <li><b>归属校验</b>（横向越权防护）</li>
+     *   <li>软删除帖子（同时置 {@code status='deleted'}）</li>
+     *   <li><b>级联隐藏评论</b></li>
+     *   <li><b>释放图片</b>（删 {@code post_image} 行 + 释放 {@code upload_record.referenced}）</li>
+     * </ol>
+     *
+     * <p><b>⭐⭐ 为什么第 1 步必须绕过 {@code @TableLogic}</b>：
+     * {@code selectById} 对已软删除的帖子返回 {@code null}，与"从未存在"无法区分。
+     * 若不做这一步，就只能二选一：
+     * <ul>
+     *   <li>一律回 {@code 10004} → 用户点旧链接看到"内容不存在"，
+     *       <b>会以为平台在偷偷删东西</b></li>
+     *   <li>一律回 {@code 20002} → 随便一个乱填的 ID 都回"内容已删除"，
+     *       <b>等于确认了一个不存在的帖子"存在过"</b></li>
+     * </ul>
+     * 两种都不对。因此必须真的去问一次数据库"这一行在不在"。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public void deletePost(Long postId) {
+        Long userId = UserContext.requireUserId();
+
+        // ---- 1. 物理存在性（绕过逻辑删除过滤）----
+        if (postMapper.existsIgnoringLogicDelete(postId) == 0) {
+            // 10004：这个 ID 从来没存在过（区别于"存在但已删除"）
+            throw new BizException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+
+        // ---- 2. 状态校验（此刻的 selectById 能查到，说明 deleted_at 为 NULL）----
+        Post post = postMapper.selectById(postId);
+        if (post == null) {
+            // 走到这里说明：物理存在，但 @TableLogic 过滤掉了它 → 已软删除
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已删除");
+        }
+        if (post.getDestroyedAt() != null
+                || PostStatus.DESTROYED.getCode().equals(post.getStatus())) {
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已销毁，无法删除");
+        }
+
+        // ---- 3. 归属校验（横向越权防护，NFR-S-004）----
+        Long ownerId = authService.ownerIdOfPost(postId);
+        if (ownerId == null || !ownerId.equals(userId)) {
+            log.warn("⭐ 越权删除尝试：操作者 userId={}, 帖子 postId={}", userId, postId);
+            throw new BizException(ErrorCode.FORBIDDEN, "只能删除自己发布的树洞");
+        }
+
+        // ---- 4. 软删除帖子 ----
+        //    ⭐ 用自定义 SQL 而不是 deleteById：后者只改 deleted_at，
+        //       会让 status 列仍写 'published' —— 同一行里两个字段互相矛盾
+        int rows = postMapper.softDeleteById(postId);
+        if (rows == 0) {
+            // 并发下另一个请求已先删掉了（幂等护栏 deleted_at IS NULL 生效）。
+            // 此时不再级联，直接按"已删除"返回 —— 结果与用户期望一致，不报错。
+            log.info("帖子已被并发删除，本次不做级联：postId={}", postId);
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已删除");
+        }
+
+        // ---- 5. 级联隐藏评论（保留记录供审核追溯）----
+        int hiddenComments = commentMapper.softDeleteByPostId(postId);
+
+        // ---- 6. 释放图片 ----
+        releaseImages(postId);
+
+        log.info("删除帖子成功：postId={}, userId={}, 同时隐藏评论 {} 条",
+                postId, userId, hiddenComments);
+    }
+
+    /**
+     * 释放帖子的图片：删掉 {@code post_image} 行，并把 {@code upload_record.referenced} 改回 0。
+     *
+     * <p><b>⭐⭐ 为什么删除帖子要处理图片，而不是留着不管</b>：
+     * 图片是<b>磁盘上的真实文件</b>，而 TTL 销毁的设计要求正文与图片<b>物理删除</b>。
+     * 若删除帖子时不释放图片的 {@code referenced}：
+     * <ol>
+     *   <li>孤儿清理任务会认为这些图"仍在使用"，<b>永远不回收它们</b> ——
+     *       磁盘占用只增不减</li>
+     *   <li>这些图仍能通过 {@code /uploads/**} 静态路径被直接访问 ——
+     *       <b>帖子删了，图还挂在公网上</b></li>
+     * </ol>
+     * 第 2 点尤其要紧：用户删帖的动机常常就是"不想让这张图继续存在"。
+     *
+     * <p><b>⚠️ 为什么删 {@code post_image} 行而不只是改 {@code referenced}</b>：
+     * {@code post_image} 记录的是"这个帖子用哪几张图"。帖子已删除，
+     * 这些关联行不再有任何用途；留着它们反而会让孤儿清理任务
+     * （它以"是否被 {@code post_image} 引用"为准）永远认为图在用。
+     *
+     * <p><b>⚠️ 只删数据库行与标记，不在这里删磁盘文件</b>：
+     * 磁盘删除交给孤儿清理任务（它有重试、有日志、且不会影响事务）。
+     * 在事务里做 IO 是反模式 —— 事务回滚了但文件已经删了，就再也回不来。
+     * <b>先让数据库反映事实，再由异步任务回收物理资源。</b>
+     */
+    private void releaseImages(Long postId) {
+        List<PostImage> images = postImageMapper.selectList(
+                new LambdaQueryWrapper<PostImage>().eq(PostImage::getPostId, postId));
+        if (images.isEmpty()) {
+            return;
+        }
+        List<String> urls = new ArrayList<>(images.size());
+        for (PostImage img : images) {
+            urls.add(img.getUrl());
+        }
+
+        postImageMapper.delete(new LambdaQueryWrapper<PostImage>().eq(PostImage::getPostId, postId));
+        uploadRecordMapper.update(null, new LambdaUpdateWrapper<UploadRecord>()
+                .in(UploadRecord::getUrl, urls)
+                .set(UploadRecord::getReferenced, 0));
+
+        log.debug("已释放帖子图片：postId={}, 共 {} 张（磁盘文件由孤儿清理任务回收）",
+                postId, urls.size());
     }
 
     // ==================================================================================

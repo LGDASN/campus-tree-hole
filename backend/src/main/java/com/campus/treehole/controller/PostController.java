@@ -12,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.campus.treehole.dto.request.PostUpdateRequest;
 import com.campus.treehole.dto.response.PostUpdateResponse;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -149,5 +150,62 @@ public class PostController {
     public Result<PostUpdateResponse> updatePost(@PathVariable Long id,
                                                  @Valid @RequestBody PostUpdateRequest request) {
         return Result.success(postService.updatePost(id, request));
+    }
+
+    /**
+     * 删除树洞 —— {@code DELETE /posts/{id}}（3.4.3）。
+     *
+     * <p><b>⭐ 软删除而非物理删除</b>：置 {@code deleted_at} + {@code status='deleted'}。
+     * 理由：① 审核证据需要留存（若该帖正在被举报）；
+     * ② 通知里指向该帖的跳转链接能给出"内容已删除"而非 404。
+     *
+     * <p><b>⭐ 与 TTL 销毁的区别</b>：删除是"作者不想要了"（正文保留、软删除）；
+     * TTL 销毁是"到期自动消失"（**正文与图片物理删除**）。
+     * 把两者混为一谈会让"内容真的消失了"与"内容还在但不显示"无法区分 ——
+     * 而后者在审核追溯时是必需的。
+     *
+     * <p><b>⭐ 关联评论一并隐藏</b>：帖子删除后评论没有展示上下文，留着会形成"孤儿评论"。
+     * 同时保留评论记录（软删除），供审核追溯。
+     */
+    @Operation(summary = "删除树洞",
+            description = """
+                    软删除自己的帖子，**关联评论一并隐藏**。
+
+                    **⭐ 软删除而非物理删除**：置 `deleted_at` + `status = 'deleted'`。理由：
+                    ① 审核证据需要留存（若该帖正在被举报）；
+                    ② 通知里指向该帖的跳转链接能给出"内容已删除"而非 404。
+
+                    **⭐ 与 TTL 销毁的区别**：
+
+                    | | 删除（本接口） | TTL 销毁 |
+                    |---|---|---|
+                    | 触发者 | 作者主动 | 到期自动 |
+                    | 正文 | **保留**（软删除） | **物理删除** |
+                    | 图片文件 | 释放（可回收） | 物理删除 |
+                    | 状态列 | `deleted` | `destroyed` |
+
+                    **⭐ 关联评论一并隐藏**：帖子删除后评论没有展示上下文，留着会形成"孤儿评论"。
+                    同时保留评论记录（软删除），供审核追溯。
+
+                    **权限**：只能删除自己的帖子（服务端校验归属）。
+
+                    **错误码**：
+
+                    | code | 触发条件 |
+                    |---|---|
+                    | `10004` | 帖子 ID **查无记录**（从未存在） |
+                    | `20002` | 帖子**已删除 / 已销毁** |
+                    | `10003` | 非楼主本人 |
+
+                    **⚠️ `10004` 与 `20002` 是刻意区分的**：用户点了一个旧链接，
+                    若一律回"内容不存在"，他会以为平台在偷偷删东西；
+                    回"内容已删除"才是事实。这与 3.4.5"已销毁返回 `20002` 而不是 404"
+                    是同一个原则 —— **给出正确的语义，用户才不会觉得平台不可信。**
+                    """)
+    @RequireLogin
+    @DeleteMapping("/{id}")
+    public Result<Void> deletePost(@PathVariable Long id) {
+        postService.deletePost(id);
+        return Result.success();
     }
 }

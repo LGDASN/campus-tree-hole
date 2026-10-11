@@ -2,7 +2,9 @@ package com.campus.treehole.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.campus.treehole.entity.Post;
+import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
 import java.util.List;
 import java.util.Map;
@@ -73,4 +75,61 @@ public interface PostMapper extends BaseMapper<Post> {
     @Select("SELECT school AS school, COUNT(*) AS cnt FROM post "
             + "WHERE deleted_at IS NULL GROUP BY school")
     List<Map<String, Object>> countGroupBySchool();
+
+    /**
+     * ⭐ 判断帖子**物理上**是否存在（**绕过 {@code @TableLogic} 的自动过滤**）。
+     *
+     * <p><b>⭐⭐ 为什么需要这个方法 —— 它是 {@code 10004} 与 {@code 20002} 能区分开的前提</b>
+     *
+     * <p>{@code @TableLogic} 会给所有 MyBatis-Plus 生成的查询自动追加
+     * {@code deleted_at IS NULL}。因此 {@code selectById(id)} 对**已软删除**的帖子
+     * 返回 {@code null} —— 与"这个 ID 从来没存在过"**完全无法区分**。
+     *
+     * <p>而《接口文档.md》3.4.3 要求这两者返回<b>不同的错误码</b>：
+     * <ul>
+     *   <li>{@code 10004}（帖子 ID 查无记录）—— 链接是错的 / 帖子从未存在</li>
+     *   <li>{@code 20002}（已删除）—— <b>内容确实存在过，作者自己删的</b></li>
+     * </ul>
+     *
+     * <p><b>为什么这个区分值得专门写一个方法</b>：用户点了一个旧链接，
+     * 若一律回"内容不存在"，他会以为平台在偷偷删东西；
+     * 回"内容已删除"才是事实。这与 3.4.5"已销毁返回 {@code 20002} 而不是 404"
+     * 是同一个设计原则 —— <b>给出正确的语义，用户才不会觉得平台不可信。</b>
+     *
+     * <p><b>⚠️ 本方法刻意不做任何业务过滤</b>：它只回答"这一行在不在"。
+     * 业务上的"能不能操作"（状态、归属、TTL）都由 Service 判断 ——
+     * 把判断混进这个方法会让它变得不可复用。
+     *
+     * @return 1 = 物理存在（可能已软删除）；0 = 从未存在
+     */
+    @Select("SELECT COUNT(*) FROM post WHERE id = #{id}")
+    int existsIgnoringLogicDelete(@Param("id") Long id);
+
+    /**
+     * ⭐ 软删除帖子（**绕过 {@code @TableLogic}，同时置 {@code status = 'deleted'}**）。
+     *
+     * <p><b>⭐⭐ 为什么不直接用 {@code deleteById}（MyBatis-Plus 生成的方法）</b>：
+     * {@code deleteById} 只做一件事 —— 生成
+     * {@code UPDATE post SET deleted_at = NOW() WHERE id = ? AND deleted_at IS NULL}。
+     * 它<b>不会改 {@code status} 列</b>，结果是：
+     * <pre>
+     *   status = 'published'   ← 说"已发布"
+     *   deleted_at = 2026-10-11 15:30:00   ← 说"已删除"
+     * </pre>
+     * <b>同一行里两个字段互相矛盾</b>。虽然 {@code @TableLogic} 能挡住查询，
+     * 但任何直接读这张表的东西（DBA 排查、数据导出、将来某个忘了加过滤条件的统计 SQL）
+     * 都会看到这条"已发布的帖子"。
+     *
+     * <p>本方法把状态列一起改掉，让**每一行自身就是自洽的**。
+     * 这与 TTL 销毁的做法一致（那里也是同时置 {@code status='destroyed'} 与 {@code destroyed_at}）。
+     *
+     * <p><b>⚠️ {@code AND deleted_at IS NULL} 是幂等护栏</b>：
+     * 重复调用时影响行数为 0，Service 据此判断"是否是我删的"，
+     * 避免并发重复删除时两边都以为成功、并各自去级联删评论。
+     *
+     * @return 受影响行数：1 = 本次删除成功；0 = 已被删除过（或不存在）
+     */
+    @Update("UPDATE post SET status = 'deleted', deleted_at = NOW() "
+            + "WHERE id = #{id} AND deleted_at IS NULL")
+    int softDeleteById(@Param("id") Long id);
 }

@@ -115,4 +115,40 @@ public interface PostService {
      *         {@code 10007} 账号被禁言 · {@code 10001} 参数非法
      */
     PostUpdateResponse updatePost(Long postId, PostUpdateRequest request);
+
+    /**
+     * 删除树洞 —— 对应 {@code DELETE /posts/{id}}（3.4.3）。
+     *
+     * <p><b>⭐ 软删除而非物理删除</b>（置 {@code deleted_at}，并同步置
+     * {@code status = 'deleted'} 让行自身自洽）。理由：
+     * <ol>
+     *   <li><b>审核证据需要留存</b> —— 若该帖正在被举报，
+     *       物理删除会让举报失去可核查的对象</li>
+     *   <li><b>通知里指向该帖的跳转链接能给出"内容已删除"而非 404</b> ——
+     *       用户收到"有人评论了你的树洞"点进去却看到 404，会以为平台出了问题</li>
+     * </ol>
+     *
+     * <p><b>⭐ 与 TTL 销毁的区别（两者语义不同，实现也不同）</b>：
+     * <table border="1">
+     *   <caption>删除 vs 销毁</caption>
+     *   <tr><th></th><th>删除（本节）</th><th>TTL 销毁</th></tr>
+     *   <tr><td>触发者</td><td>作者主动</td><td>到期自动</td></tr>
+     *   <tr><td>正文</td><td><b>保留</b>（软删除）</td><td><b>物理删除</b></td></tr>
+     *   <tr><td>图片文件</td><td>释放（可回收）</td><td>物理删除</td></tr>
+     *   <tr><td>状态列</td><td>{@code deleted}</td><td>{@code destroyed}</td></tr>
+     * </table>
+     * 删除是"作者不想要了"，销毁是"到期自动消失"。
+     * <b>把两者混为一谈会让"内容真的消失了"与"内容还在但不显示"无法区分</b> ——
+     * 而后者在审核追溯时是必需的。
+     *
+     * <p><b>⭐ 关联评论一并隐藏</b>：帖子删除后评论没有展示上下文，
+     * 留着会形成"孤儿评论"。同时<b>保留评论记录</b>（软删除），供审核追溯。
+     *
+     * @param postId 帖子 ID
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 帖子 ID 查无记录 ·
+     *         {@code 10003} 非楼主本人 ·
+     *         {@code 20002} 帖子已删除 / 已销毁
+     */
+    void deletePost(Long postId);
 }
