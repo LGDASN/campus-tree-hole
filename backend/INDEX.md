@@ -82,7 +82,7 @@
 | `AuthController.java` | 3.1 认证与账号（注册 ✅ / 登录 ✅ / 退出 ✅ / 公约） | 3 | ✅ |
 | `UserController.java` | 3.1 个人中心 ✅ / 改密 ✅ / 我的树洞 ✅ / 隐私设置 ✅ / 评论收藏 | 6 | 部分（4/6） |
 | `UploadController.java` | 3.2 上传（含 EXIF 剥离） | 1 | ✅ |
-| `PostController.java` | 3.4 发帖/编辑/删除/详情/列表/搜索 | 6 | 部分（1/6） |
+| `PostController.java` | 3.4 发帖/编辑/删除/详情/列表/搜索 | 6 | 部分（2/6） |
 | `AnonymousController.java` | ⭐ 3.3 匿名身份预览/换一个 | 2 | ✅ |
 | `CommentController.java` | 3.5 评论/回复/删除 | 3 | ⬜ |
 | `InteractionController.java` | 3.5 点赞/收藏（路径跨资源，无类级映射） | 2 | ⬜ |
@@ -105,7 +105,7 @@
 | `AuthService` | `AuthServiceImpl` | 注册登录、**⭐ 匿名身份生成** | 贴内稳定 + 跨贴重随机 + 贴内不撞名 | ✅ |
 | `UserService` | `UserServiceImpl` | 个人中心、改密、隐私设置、我的树洞 | **出参不含 phone**；改密**原密码校验先于强度校验** | ✅ |
 | `UploadService` | `UploadServiceImpl` | ⭐ 图片处理 | **EXIF 剥离 + MIME 校验 + 缩略图** | ✅ |
-| `PostService` | `PostServiceImpl` | ⭐ 发帖主流程（3.4.1 已实现） | 检测 → 落库（**AI 不在主链路**）。<br>⭐⭐ **四档语义**：`log`/`replace` → published，`intercept` → **code=0 + pending + 建审核任务**，`reject` → 10001 **不落库**。<br>⭐ 图片**归属校验**（`upload_record`）+ 元数据补全；TTL 只允许固定档位；限流双窗口（时/天） | ✅ 19/19 |
+| `PostService` | `PostServiceImpl` | ⭐ 发帖（3.4.1）+ 编辑（3.4.2）已实现 | 检测 → 落库（**AI 不在主链路**）。<br>⭐⭐ **四档语义**：`log`/`replace` → published，`intercept` → **code=0 + pending + 建审核任务**，`reject` → 10001 **不落库**。<br>⭐ 图片**归属校验**（`upload_record`）+ 元数据补全；TTL 只允许固定档位；限流双窗口（时/天） | ✅ 19/19 |
 | `CommentService` | `CommentServiceImpl` | 评论与二级回复 | **层级只允许两级** | ⬜ |
 | `InteractionService` | `InteractionServiceImpl` | 点赞收藏 | **去重键为 `user_id`**（BR-024） | ⬜ |
 | `FeedService` | `FeedServiceImpl` | 首页列表与过滤链 | **四层过滤顺序不可颠倒** | ⬜ |
@@ -384,7 +384,7 @@ cd backend && mvn spring-boot:run
 # 接口文档： http://localhost:8080/api/v1/doc.html （Knife4j）
 ```
 
-**当前测试状态**：`mvn test` → **18 个测试类 / 178 项全部通过**（阶段一 + 阶段二）。
+**当前测试状态**：`mvn test` → **21 个测试类 / 229 项全部通过**（阶段一 + 阶段二 + 阶段三任务 1–2）。
 另有 8 个 0 字节占位测试类（`AcAutomatonTest` / `TextNormalizerTest` / `WordFilterPerfTest` /
 `NoIdentityLeakTest` / `LikeDedupTest` / `UploadExifTest` / `AiDegradeTest` / `DestroyIdempotentTest`），
 它们**不含任何用例**，属阶段四～六待实现；`UploadExifTest` 的职责已由 `controller/UploadApiTest` 承担。

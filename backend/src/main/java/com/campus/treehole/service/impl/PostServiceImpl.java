@@ -7,7 +7,9 @@ import com.campus.treehole.common.exception.ErrorCode;
 import com.campus.treehole.common.redis.CacheKeys;
 import com.campus.treehole.common.redis.CacheUtil;
 import com.campus.treehole.dto.request.PostCreateRequest;
+import com.campus.treehole.dto.request.PostUpdateRequest;
 import com.campus.treehole.dto.response.PostCreateResponse;
+import com.campus.treehole.dto.response.PostUpdateResponse;
 import com.campus.treehole.dto.response.WordCheckResult;
 import com.campus.treehole.entity.AnonymousIdentity;
 import com.campus.treehole.entity.AuditTask;
@@ -197,6 +199,220 @@ public class PostServiceImpl implements PostService {
         resp.setDestroyAt(post.getDestroyAt());
         resp.setNeedsAudit(needAudit);
         return resp;
+    }
+
+    // ==================================================================================
+    //  编辑帖子 3.4.2
+    // ==================================================================================
+
+    /**
+     * 编辑树洞 —— {@code PUT /posts/{id}}（3.4.2）。
+     *
+     * <p><b>⭐ 执行顺序即设计</b>：
+     * <ol>
+     *   <li><b>加载帖子并确认它存在且状态可编辑</b>（先判存在性，再判归属 ——
+     *       顺序反了会把"帖子不存在"误报成"无权限"）</li>
+     *   <li><b>归属校验</b>（横向越权防护，NFR-S-004）</li>
+     *   <li>账号状态校验（禁言不能编辑）</li>
+     *   <li>空请求拒绝（什么都没改就不该写库）</li>
+     *   <li><b>重跑敏感词检测</b>（若改了正文）——
+     *       这是防"先发正常内容、过审后改违规"的唯一手段</li>
+     *   <li>按检测结果决定是否应用修改</li>
+     *   <li>应用修改（正文 / 图片 / 情绪标签）</li>
+     * </ol>
+     *
+     * <p><b>⭐⭐ 为什么不先判归属、再判状态</b>：
+     * 若先判归属，一条<b>不存在</b>的帖子会因为反查不到作者而返回 `10003`（无权限），
+     * 用户看到"你没有权限"会以为是自己账号的问题。
+     * 先判存在性就能给出 `20002`（内容状态非法/不存在）——
+     * <b>提示与真实原因一致，用户才知道该找什么。</b>
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PostUpdateResponse updatePost(Long postId, PostUpdateRequest request) {
+        Long userId = UserContext.requireUserId();
+
+        // ---- 1. 加载帖子 + 状态校验 ----
+        Post post = postMapper.selectById(postId);
+        if (post == null) {
+            // ⚠️ 已被逻辑删除的帖子在这里也查不到（@TableLogic 自动追加 deleted_at IS NULL），
+            //    因此"已删除"与"不存在"共用 20002，这是有意的：
+            //    对用户而言两者都是"这条内容没了"，区分反而会泄露"它存在过"
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "帖子不存在或已删除");
+        }
+        if (post.getDestroyedAt() != null
+                || PostStatus.DESTROYED.getCode().equals(post.getStatus())
+                || PostStatus.DELETED.getCode().equals(post.getStatus())) {
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已销毁，无法编辑");
+        }
+        // ⭐ pending 不可编辑：待审时编辑会让审核员看到的内容与最终内容不一致
+        if (PostStatus.PENDING.getCode().equals(post.getStatus())) {
+            throw new BizException(ErrorCode.CONTENT_AUDITING,
+                    "内容审核中，暂时无法编辑，请等待审核结果");
+        }
+        // blocked（已屏蔽）/ destroyed 等状态同样不允许编辑
+        if (!PostStatus.PUBLISHED.getCode().equals(post.getStatus())
+                && !PostStatus.SELF_ONLY.getCode().equals(post.getStatus())) {
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "当前状态不支持编辑");
+        }
+
+        // ---- 2. 归属校验（横向越权防护）----
+        Long ownerId = authService.ownerIdOfPost(postId);
+        if (ownerId == null || !ownerId.equals(userId)) {
+            // ⚠️ 这里刻意不告诉调用方"这条帖子属于别人" —— 那等于确认了帖子存在
+            log.warn("⭐ 越权编辑尝试：操作者 userId={}, 帖子 postId={}", userId, postId);
+            throw new BizException(ErrorCode.FORBIDDEN, "只能编辑自己发布的树洞");
+        }
+
+        // ---- 3. 账号状态校验（被禁言者也不该能改内容）----
+        User user = userMapper.selectById(userId);
+        if (user == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "用户不存在或已注销");
+        }
+        if (UserStatus.MUTED.getCode().equals(user.getStatus())) {
+            throw new BizException(ErrorCode.ACCOUNT_MUTED, buildMutedMessage(user));
+        }
+        if (UserStatus.BANNED.getCode().equals(user.getStatus())) {
+            throw new BizException(ErrorCode.ACCOUNT_BANNED);
+        }
+
+        // ---- 4. 空请求拒绝 ----
+        if (request.isEmptyRequest()) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "没有需要修改的内容");
+        }
+
+        // ---- 5. 重跑敏感词检测（仅当改了正文）----
+        //    ⭐⭐ 这是本节的核心：不重跑检测就存在
+        //       "先发正常内容、审核通过后再改成违规内容"的绕过路径
+        WordCheckResult checkResult = null;
+        boolean contentChanged = request.getContent() != null;
+        if (contentChanged) {
+            checkResult = wordFilterService.check(request.getContent());
+            String action = checkResult.getAction();
+
+            // ⭐ reject / intercept 在"编辑"场景下都是"拒绝修改"（理由见 PostService 的方法注释）
+            if ("reject".equals(action) || "intercept".equals(action)) {
+                log.warn("⭐ 编辑被拒（命中 {} 级词条），原内容保持不变："
+                                + "postId={}, userId={}, 命中={}",
+                        action, postId, userId,
+                        checkResult.getMatches().stream()
+                                .filter(m -> action.equals(m.action()))
+                                .map(m -> m.category() + ":" + m.word())
+                                .limit(3).toList());
+                return buildRejectedResponse(post, action);
+            }
+        }
+
+        // ---- 6. 应用修改 ----
+        LocalDateTime now = LocalDateTime.now();
+
+        if (contentChanged) {
+            // ⭐ 用检测处置后的文本（replace 档命中处已打码）
+            post.setContent(checkResult.getText());
+        }
+        if (request.getEmotionTag() != null) {
+            post.setEmotionTag(normalizeEmotionTag(request.getEmotionTag()));
+        }
+        post.setUpdatedAt(now);
+        postMapper.updateById(post);
+
+        // 图片：⭐ 只在用户**显式提供了** images 字段时才处理
+        // （imagesPresent=false 表示"别动图片"，与"传了空数组=清空"是两回事）
+        if (request.isImagesPresent()) {
+            replaceImages(postId, request.getImages(), userId);
+        }
+
+        log.info("编辑成功：postId={}, userId={}, 改正文={}, 改图片={}, 改情绪={}, 检测动作={}",
+                postId, userId, contentChanged, request.isImagesPresent(),
+                request.getEmotionTag() != null,
+                checkResult == null ? "未检测" : (checkResult.getAction() == null ? "无命中" : checkResult.getAction()));
+
+        return buildResponse(post, true, null);
+    }
+
+    /**
+     * 构造"修改被拒"的响应。
+     *
+     * <p><b>⭐ 关键：这里返回的正文/图片/情绪都是数据库中的**原值**</b> ——
+     * 前端据此把编辑框恢复成"实际在线的内容"，
+     * 避免用户以为自己的修改生效了（刷新页面才发现没有）。
+     *
+     * <p><b>⚠️ 为什么不直接把用户提交的内容回显</b>：那会让用户以为改成功了，
+     * 但实际库里还是旧内容 —— 这种"界面与数据不一致"是最难排查的体验问题。
+     */
+    private PostUpdateResponse buildRejectedResponse(Post post, String action) {
+        String reason = "reject".equals(action)
+                ? "修改内容包含违规信息，未生效，请修改后重试"
+                : "修改内容需要人工审核，为避免打断已发布的内容，本次修改未生效，请调整后重试";
+        return buildResponse(post, false, reason);
+    }
+
+    /**
+     * 构造编辑响应（含帖子当前的真实内容）。
+     *
+     * <p><b>⭐ 每次都从库里读图片列表</b>（而不是用请求里的）：
+     * 响应承诺的是"帖子的当前状态"，被拒时是原图片、成功时是刚写入的图片 ——
+     * 只有查库才能保证两者都对。
+     */
+    private PostUpdateResponse buildResponse(Post post, boolean applied, String rejectReason) {
+        List<PostImage> images = postImageMapper.selectList(
+                new LambdaQueryWrapper<PostImage>()
+                        .eq(PostImage::getPostId, post.getId())
+                        .orderByAsc(PostImage::getSortOrder));
+        List<String> urls = new ArrayList<>(images.size());
+        for (PostImage img : images) {
+            urls.add(img.getUrl());
+        }
+
+        PostUpdateResponse resp = new PostUpdateResponse();
+        resp.setPostId(post.getId());
+        resp.setApplied(applied);
+        resp.setStatus(post.getStatus());
+        resp.setCurrentContent(post.getContent());
+        resp.setCurrentImages(urls);
+        resp.setCurrentEmotionTag(post.getEmotionTag());
+        resp.setRejectReason(rejectReason);
+        return resp;
+    }
+
+    /**
+     * 替换帖子的图片列表（清空 + 重建）。
+     *
+     * <p><b>⭐ 为什么是"清空重建"而不是"增量比对"</b>：
+     * 图片列表是有序的（{@code sort_order}），用户可能删除中间一张、插入一张、
+     * 或调整顺序。增量比对的复杂度远高于清空重建，而单帖最多 9 张 ——
+     * 重建的总代价完全可接受。<b>用复杂度换来的正确性是划算的。</b>
+     *
+     * <p><b>⭐⭐ 必须同时维护 {@code upload_record.referenced}</b>：
+     * 被移除的图片要把 {@code referenced} 改回 0（否则孤儿清理永远认为它还在用，
+     * 文件永远不被回收）；新加入的图片要改成 1。
+     * <b>漏掉这一步的后果是磁盘只增不减</b>——而且不会有任何报错。
+     *
+     * @param urls 新图片列表；{@code null} 或空表示清空
+     */
+    private void replaceImages(Long postId, List<String> urls, Long userId) {
+        // ---- 1. 取出旧图片，把它们的 upload_record 标记释放 ----
+        List<PostImage> oldImages = postImageMapper.selectList(
+                new LambdaQueryWrapper<PostImage>().eq(PostImage::getPostId, postId));
+        if (!oldImages.isEmpty()) {
+            List<String> oldUrls = new ArrayList<>(oldImages.size());
+            for (PostImage img : oldImages) {
+                oldUrls.add(img.getUrl());
+            }
+            // ⚠️ 每次编辑都会重新生成一批图片行，因此这里用物理删除而不是逻辑删除：
+            //    post_image 没有 deleted_at 字段，它记录的是"帖子当前用哪几张图"，
+            //    历史版本没有保留价值（正文才有）
+            postImageMapper.delete(new LambdaQueryWrapper<PostImage>()
+                    .eq(PostImage::getPostId, postId));
+            uploadRecordMapper.update(null, new LambdaUpdateWrapper<UploadRecord>()
+                    .in(UploadRecord::getUrl, oldUrls)
+                    .set(UploadRecord::getReferenced, 0));
+        }
+
+        // ---- 2. 插入新图片（复用发帖时的归属校验 + 元数据补全逻辑）----
+        //    ⭐ 复用而不是重写：归属校验与元数据补全的口径必须与发帖完全一致，
+        //       否则会出现"发帖能用的图，编辑时用不了"这类不一致
+        insertImages(postId, urls == null ? List.of() : urls, userId);
     }
 
     // ==================================================================================

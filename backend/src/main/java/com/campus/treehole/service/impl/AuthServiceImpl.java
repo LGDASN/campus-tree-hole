@@ -349,6 +349,38 @@ public class AuthServiceImpl implements AuthService {
     }
 
     /**
+     * 反查"某个帖子属于哪个用户" —— 本项目唯一允许的匿名身份反查入口。
+     *
+     * <p><b>⭐⭐ 为什么必须收口在这里（而不是各 Service 自己 JOIN）</b>：
+     * 匿名隔离的核心是"内容表不存 {@code user_id}"，判断归属必须走
+     * {@code post.anonymous_identity_id → anonymous_identity.user_id}。
+     * 若让每个模块自己写这段 JOIN：
+     * <ul>
+     *   <li>反查逻辑散落各处，<b>隔离设计的审查面成倍扩大</b> ——
+     *       将来审计"哪些地方能反查出作者"时，得翻遍所有 Service</li>
+     *   <li>更难发现"有人顺手把 {@code user_id} 也带进了出参 DTO"这类泄露</li>
+     * </ul>
+     * 收口成一个方法后，<b>"谁能反查身份"就是一处可审计的代码</b>。
+     *
+     * <p><b>⭐ 两次查询而不是一次 JOIN</b>：本项目只允许在这个方法里反查，
+     * 且两次查询都是主键查询（命中索引、走缓存概率高）。
+     * 用 JOIN 虽然少一次往返，但会让"反查"这件事看起来像普通的表关联查询，
+     * <b>反而淡化了它是一次敏感操作的事实</b>。
+     */
+    @Override
+    public Long ownerIdOfPost(Long postId) {
+        if (postId == null) {
+            return null;
+        }
+        Post post = postMapper.selectById(postId);
+        if (post == null || post.getAnonymousIdentityId() == null) {
+            return null;
+        }
+        AnonymousIdentity identity = identityMapper.selectById(post.getAnonymousIdentityId());
+        return identity == null ? null : identity.getUserId();
+    }
+
+    /**
      * ⭐⭐ 获取或创建匿名身份 —— 三条硬规则的唯一实现处（3.3.1 / 3.3.2）。
      *
      * <p><b>三条规则如何落地</b>：

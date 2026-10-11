@@ -138,4 +138,35 @@ public interface AuthService {
      * @return 已落库的身份（{@code postId} 待调用方回填）
      */
     IdentityView createIdentityForNewPost(Long userId);
+
+    /**
+     * 反查"某个帖子属于哪个用户"—— <b>本项目唯一允许的匿名身份反查入口</b>。
+     *
+     * <p><b>⭐⭐ 为什么这个反查必须收口在这里</b>：
+     * 匿名隔离的核心是"内容表不存 user_id"，要判断归属就必须走
+     * {@code post.anonymous_identity_id → anonymous_identity.user_id} 这条链路。
+     * 若允许各 Service 自己写这个 JOIN：
+     * <ul>
+     *   <li><b>反查逻辑会散落在多个模块</b>，隔离设计的审查面成倍扩大</li>
+     *   <li>更难发现"有人顺手把 {@code user_id} 也 select 出来放进 DTO"这类泄露</li>
+     * </ul>
+     * 收口成这一个方法后，<b>"谁能反查身份"变成一处可审计的代码</b>。
+     *
+     * <p><b>⚠️ 返回 {@code null} 的三种情况必须由调用方区分</b>：
+     * <ol>
+     *   <li>帖子不存在</li>
+     *   <li>帖子引用的身份不存在（数据不一致）</li>
+     *   <li>帖子从未绑定身份（理论上不会发生）</li>
+     * </ol>
+     * 因此调用方<b>不要用 {@code null} 直接回"无权限"</b>，
+     * 而应先确认帖子存在、再判归属 —— 否则帖子不存在时会误报 `10003`（无权限）
+     * 而不是 `20002`（内容状态非法），前端提示会让人困惑。
+     *
+     * <p><b>⚠️ 本方法只返回 ID，不返回手机号或昵称</b>：
+     * 它服务于"鉴权判断"，不是"身份展示"。要展示匿名昵称请用 {@code IdentityView}。
+     *
+     * @param postId 帖子 ID
+     * @return 该帖所属用户 ID；无法确定时返回 {@code null}
+     */
+    Long ownerIdOfPost(Long postId);
 }
