@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "allow": [
+      "WebSearch",
+      "Bash(sed -i '/### Task 2: 主题切换器组件/,/### Task 3:/ s/- \\\\[ \\\\] \\\\*\\\\*Step/- [x] **Step/' frontend/docs/2026-10-10-前端视觉改版实施计划.md)",
+      "Bash(sed -i '/### Task 3: 两套布局改版/,/### Task 4:/ s/- \\\\[ \\\\] \\\\*\\\\*Step/- [x] **Step/' frontend/docs/2026-10-10-前端视觉改版实施计划.md)"
+    ]
+  }
+}
