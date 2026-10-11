@@ -8,10 +8,13 @@ import com.campus.treehole.common.util.ImageProcessor;
 import com.campus.treehole.common.util.ImageTypeDetector;
 import com.campus.treehole.config.UploadProperties;
 import com.campus.treehole.dto.response.UploadResponse;
+import com.campus.treehole.entity.UploadRecord;
+import com.campus.treehole.mapper.UploadRecordMapper;
 import com.campus.treehole.security.UserContext;
 import com.campus.treehole.service.UploadService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -40,6 +43,8 @@ public class UploadServiceImpl implements UploadService {
     private final UploadProperties props;
     private final ImageProcessor imageProcessor;
     private final CacheUtil cacheUtil;
+    /** ⭐ 上传留痕 —— 发帖时的图片归属校验依据（见 UploadRecord 的说明） */
+    private final UploadRecordMapper uploadRecordMapper;
 
     /** 上传限流：单用户每分钟最多 20 次（一个帖子 9 张，留出重传余量） */
     private static final int UPLOAD_LIMIT_PER_MINUTE = 20;
@@ -131,6 +136,28 @@ public class UploadServiceImpl implements UploadService {
         log.info("图片上传成功：userId={}, 原图 {} 字节 → 处理后 {} 字节（{}x{}，{}），已剥离 EXIF",
                 userId, raw.length, processed.mainBytes().length,
                 processed.width(), processed.height(), realMime);
+
+        // ---- 7. ⭐ 写上传留痕（解决三个问题，见 UploadRecord 的类注释）----
+        //   ① 发帖时的**归属校验**（否则任何人可用别人上传的图片路径发帖）
+        //   ② 发帖时补全 post_image 需要的 thumb_url / size_bytes / mime_type
+        //      （3.4.1 的 images 字段只有 url，传不过来这些）
+        //   ③ 孤儿文件回收（referenced=0 且超期的文件可清理）
+        UploadRecord record = new UploadRecord();
+        record.setUserId(userId);
+        record.setUrl(url);
+        record.setThumbUrl(thumbUrl);
+        record.setSizeBytes((long) processed.mainBytes().length);
+        record.setMimeType(realMime);
+        record.setExifStripped(1);
+        record.setReferenced(0);
+        try {
+            uploadRecordMapper.insert(record);
+        } catch (DuplicateKeyException e) {
+            // 极端情况：同一路径已存在（uuid 碰撞，概率可忽略）。
+            // 图片已落盘且可用，因此不因留痕失败而让整个上传失败 ——
+            // 但要记 warn，因为发帖时会因"查不到归属"而拒绝这张图。
+            log.warn("⭐ 上传记录写入冲突（同一 url 已存在），该图将无法用于发帖：url={}", url);
+        }
 
         UploadResponse resp = new UploadResponse();
         resp.setUrl(url);

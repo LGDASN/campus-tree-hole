@@ -114,4 +114,28 @@ public interface AuthService {
      *         {@code 10004} 指定帖子不存在
      */
     IdentityView getOrCreateIdentity(Long postId, Long userId);
+
+    /**
+     * 为**新帖**创建并落库一个贴抛匿名身份（供 {@code POST /posts} 使用）。
+     *
+     * <p><b>⭐ 与 {@link #getOrCreateIdentity} 的区别，以及为什么必须分开</b>：
+     * <ul>
+     *   <li>{@code getOrCreateIdentity(null, userId)} 是"**发布前预览**"语义 ——
+     *       它刻意<b>不落库</b>，因为用户反复点"换一个"不应产生垃圾身份记录</li>
+     *   <li>本方法是"**真的要发帖了**"语义 —— 身份必须真实存在，
+     *       因为 {@code post.anonymous_identity_id} 要指向它</li>
+     * </ul>
+     *
+     * <p><b>⚠️ 但昵称生成规则不重复实现</b>：本方法内部仍复用同一套词表与三条硬规则
+     * （贴内稳定 / 跨贴重随机 / 贴内不撞名）——
+     * 《项目结构文档.md》第四章第 4 条要求这三条规则**只允许有一处实现**。
+     *
+     * <p><b>⚠️ 返回的身份 {@code postId} 为 {@code null}</b>：
+     * 调用方（PostService）在插入帖子之后必须**回填 post_id**，
+     * 否则该帖在"我的树洞"里查不到（那里按 {@code post_id IS NOT NULL} 过滤身份）。
+     *
+     * @param userId 当前登录用户
+     * @return 已落库的身份（{@code postId} 待调用方回填）
+     */
+    IdentityView createIdentityForNewPost(Long userId);
 }

@@ -26,6 +26,17 @@ public final class CacheKeys {
         return "treehole:rate:post:" + userId;
     }
 
+    /**
+     * 发帖限流（按天）：treehole:rate:post:day:{userId}，TTL 1 天。
+     *
+     * <p><b>⭐ 为什么需要"小时 + 天"两个窗口</b>：
+     * 只有小时限制时，用户可以"每小时发 10 帖"持续刷屏；
+     * 只有天限制时，用户能在一分钟内把 30 帖全发完。
+     * <b>两个窗口分别覆盖"长期刷屏"与"短时爆发"两种滥用模式。</b>
+     */
+    public static String ratePostDay(Long userId) {
+        return "treehole:rate:post:day:" + userId;
+    }
     /** 评论限流：treehole:rate:comment:{userId} */
     public static String rateComment(Long userId) {
         return "treehole:rate:comment:" + userId;

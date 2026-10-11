@@ -319,6 +319,36 @@ public class AuthServiceImpl implements AuthService {
     private static final int NAME_RETRY = 5;
 
     /**
+     * 为**新帖**创建并落库一个贴抛身份（供 {@code POST /posts} 使用）。
+     *
+     * <p><b>⭐ 实现要点</b>：直接复用 {@link #createIdentity} 的核心逻辑
+     * （词表 + 重试 + 后缀兜底），因此三条硬规则**仍然只有一处实现**。
+     *
+     * <p><b>⚠️ 与"预览"路径的关键差异</b>：{@code getOrCreateIdentity(null, userId)}
+     * 返回未落库的候选身份（避免反复预览产生垃圾记录）；
+     * 本方法**必须落库**，因为 {@code post.anonymous_identity_id} 要指向一个真实存在的行。
+     *
+     * <p><b>⚠️ 落库时 {@code post_id} 为 {@code null}</b>：此时帖子还没插入（拿不到 ID）。
+     * 调用方插入帖子后必须回填 post_id ——
+     * 否则该帖在"我的树洞"里查不到（那两个接口都按 {@code post_id IS NOT NULL} 过滤身份）。
+     *
+     * <p><b>⭐ 为什么不传一个"临时正数 postId"来占位</b>：
+     * {@code post_id} 是 {@code BIGINT UNSIGNED}，传负数会直接报错；
+     * 而传一个假的正数更糟 —— 那会让 {@code uk_post_user} 与 {@code uk_post_name}
+     * 在一个不存在的帖子下生效，造成难以理解的唯一键冲突。
+     * <b>用 NULL 是唯一语义正确且类型安全的选择。</b>
+     *
+     * <p><b>⚠️ {@code uk_post_name} 在 {@code post_id} 为 NULL 时不生效</b>：
+     * MySQL 的唯一索引不约束 NULL，因此并发发帖时同一用户可能拿到同名身份。
+     * <b>这可以接受</b>：身份只在同一个帖子内被一起展示，
+     * 跨帖同名不影响任何展示逻辑（反而符合"跨贴重随机"的独立性）。
+     */
+    @Override
+    public IdentityView createIdentityForNewPost(Long userId) {
+        return createIdentity(null, userId, IdentityScope.POST);
+    }
+
+    /**
      * ⭐⭐ 获取或创建匿名身份 —— 三条硬规则的唯一实现处（3.3.1 / 3.3.2）。
      *
      * <p><b>三条规则如何落地</b>：

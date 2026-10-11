@@ -82,7 +82,7 @@
 | `AuthController.java` | 3.1 认证与账号（注册 ✅ / 登录 ✅ / 退出 ✅ / 公约） | 3 | ✅ |
 | `UserController.java` | 3.1 个人中心 ✅ / 改密 ✅ / 我的树洞 ✅ / 隐私设置 ✅ / 评论收藏 | 6 | 部分（4/6） |
 | `UploadController.java` | 3.2 上传（含 EXIF 剥离） | 1 | ✅ |
-| `PostController.java` | 3.4 发帖/编辑/删除/详情/列表/搜索 | 6 | ⬜ |
+| `PostController.java` | 3.4 发帖/编辑/删除/详情/列表/搜索 | 6 | 部分（1/6） |
 | `AnonymousController.java` | ⭐ 3.3 匿名身份预览/换一个 | 2 | ✅ |
 | `CommentController.java` | 3.5 评论/回复/删除 | 3 | ⬜ |
 | `InteractionController.java` | 3.5 点赞/收藏（路径跨资源，无类级映射） | 2 | ⬜ |
@@ -105,7 +105,7 @@
 | `AuthService` | `AuthServiceImpl` | 注册登录、**⭐ 匿名身份生成** | 贴内稳定 + 跨贴重随机 + 贴内不撞名 | ✅ |
 | `UserService` | `UserServiceImpl` | 个人中心、改密、隐私设置、我的树洞 | **出参不含 phone**；改密**原密码校验先于强度校验** | ✅ |
 | `UploadService` | `UploadServiceImpl` | ⭐ 图片处理 | **EXIF 剥离 + MIME 校验 + 缩略图** | ✅ |
-| `PostService` | `PostServiceImpl` | ⭐ 发帖主流程 | 检测 → 落库 → 异步 AI（**AI 不在主链路**） | ⬜ |
+| `PostService` | `PostServiceImpl` | ⭐ 发帖主流程（3.4.1 已实现） | 检测 → 落库（**AI 不在主链路**）。<br>⭐⭐ **四档语义**：`log`/`replace` → published，`intercept` → **code=0 + pending + 建审核任务**，`reject` → 10001 **不落库**。<br>⭐ 图片**归属校验**（`upload_record`）+ 元数据补全；TTL 只允许固定档位；限流双窗口（时/天） | ✅ 19/19 |
 | `CommentService` | `CommentServiceImpl` | 评论与二级回复 | **层级只允许两级** | ⬜ |
 | `InteractionService` | `InteractionServiceImpl` | 点赞收藏 | **去重键为 `user_id`**（BR-024） | ⬜ |
 | `FeedService` | `FeedServiceImpl` | 首页列表与过滤链 | **四层过滤顺序不可颠倒** | ⬜ |
@@ -113,7 +113,7 @@
 | `ReportService` | `ReportServiceImpl` | 举报提交与合并 | **合并靠唯一索引，不靠先查后插** | ⬜ |
 | `NotificationService` | `NotificationServiceImpl` | 通知列表与已读 | **点赞通知必须聚合** | ⬜ |
 | `AuditService` | `AuditServiceImpl` | ⭐ 审核队列与处置 | **`FIELD()` 排序** + 条件更新幂等 | ⬜ |
-| `WordFilterService` | `WordFilterServiceImpl` | ⭐⭐ 敏感词引擎 | **AC 自动机 + 变体归一化 + 热更新原子替换** | ⬜ |
+| `WordFilterService` | `WordFilterServiceImpl` | ⭐⭐ **全站唯一内容检测入口** | **AC 自动机 + 变体归一化 + 热更新原子替换**（`volatile` + 不可变快照）。<br>⭐ 按 `match_type` 分流：`contains` / `exact` **各一个**自动机、`regex` 预编译；<br>⭐ 坏正则**只跳过自己**（否则一个坏词条会让全站检测瘫痪）；<br>⭐ 版本号 = `词条数:最大更新时间`（**增、删、改都能触发**热更新） | ✅ **阶段三提前完成** |
 | `AiAuditService` | `AiAuditServiceImpl` | ⭐ AI 内容识别 | **接口抽象 + 降级** | ⬜ |
 | `AiReplyService` | `AiReplyServiceImpl` | ⭐ AI 暖心回复 | **降级 + 强制标识** | ⬜ |
 | `AdminService` | `AdminServiceImpl` | 用户管理、参数配置 | 手机号脱敏；**禁止处置管理员** | ⬜ |
@@ -126,7 +126,7 @@
 
 ---
 
-## 七、数据访问层 `mapper/`（14 张表各一个）
+## 七、数据访问层 `mapper/`（15 张表各一个）
 
 | 文件 | 对应表 | 状态 |
 |---|---|---|
@@ -148,7 +148,7 @@
 
 ---
 
-## 八、实体类 `entity/`（14 个，与 14 张表一一对应）
+## 八、实体类 `entity/`（15 个，与 15 张表一一对应）
 
 | 文件 | 对应表 | 备注 | 状态 |
 |---|---|---|---|
@@ -318,7 +318,7 @@
 |---|---|---|---|
 | `mapper/PostMapper.xml` | ⚠️ **当前为空（仅 namespace 骨架）**：原计划的过滤链/搜索/计数回写 SQL 改用 `LambdaQueryWrapper` 实现；空文件会导致 MyBatis 启动失败，故保留骨架 | 项目结构文档 | ✅ 骨架（按设计保持为空） |
 | `pinyin/pinyin.txt` | 汉字→拼音映射表 | 流程文档 5.3 | ⬜ |
-| `sql/schema.sql` | **14 张表 DDL**（`CREATE TABLE IF NOT EXISTS` 幂等，第 14 张为阶段二新增的 `school`） | 数据库设计 第二章 | ✅ |
+| `sql/schema.sql` | **15 张表 DDL**（`CREATE TABLE IF NOT EXISTS` 幂等；第 14 张为阶段二新增的 `school`，第 15 张为阶段三新增的 `upload_record`） | 数据库设计 第二章 | ✅ |
 | `sql/seed.sql` | 种子数据（管理员 / 敏感词库 / 危机资源，`INSERT IGNORE` 幂等） | 数据库设计 第六章 | ⬜ |
 
 > **`schema.sql` 是最该优先完成的**：内容可从《数据库设计.md》第二章整段复制，改 `CREATE TABLE` 为 `CREATE TABLE IF NOT EXISTS` 即可。
