@@ -48,4 +48,53 @@ public interface CommentMapper extends BaseMapper<Comment> {
     @Update("UPDATE comment SET status = 'deleted', deleted_at = NOW() "
             + "WHERE post_id = #{postId} AND deleted_at IS NULL")
     int softDeleteByPostId(@Param("postId") Long postId);
+
+    /**
+     * 软删除**单条**评论（{@code DELETE /comments/{id}}，3.5.3）。
+     *
+     * <p><b>⭐⭐ 为什么手写 {@code @Update} 而不是用 MyBatis-Plus 的
+     * {@code updateById} + {@code @TableLogic}</b>
+     *
+     * <p>两个原因，都直接影响正确性：
+     * <ol>
+     *   <li><b>需要拿到"实际删了几条"</b>：扣减 {@code post.comment_count} 必须知道
+     *       真实影响行数。若先查再改，两次操作之间可能被并发插入/删除穿插，
+     *       <b>扣减数就会对不上</b>。{@code UPDATE} 的返回值是数据库给出的权威结果。</li>
+     *   <li><b>{@code deleted_at IS NULL} 是幂等护栏</b>：重复删除（并发、或删了又删）
+     *       不会覆盖首次的删除时间 —— <b>首次删除时间是有意义的审计信息</b>。</li>
+     * </ol>
+     *
+     * <p><b>⚠️ 同时置 {@code status = 'deleted'}</b>：
+     * 与 {@code PostMapper.softDeleteById} 同理 —— 只改 {@code deleted_at}
+     * 会让 {@code status} 仍是 {@code 'published'}，<b>同一行里两个字段互相矛盾</b>。
+     *
+     * @param id 评论 ID
+     * @return 实际影响行数（0 表示该评论不存在或已被删除）
+     */
+    @Update("UPDATE comment SET status = 'deleted', deleted_at = NOW() "
+            + "WHERE id = #{id} AND deleted_at IS NULL")
+    int softDeleteById(@Param("id") Long id);
+
+    /**
+     * 软删除某条一级评论下的**全部二级回复**（级联删除）。
+     *
+     * <p><b>⭐⭐ 为什么删除一级评论要级联删掉它的回复</b>（本项目在契约未明确处的取舍）：
+     * <ul>
+     *   <li><b>对话完整性</b>：删掉提问却留下回答，读者看到的是**断裂的对话**
+     *       （"谢谢"在回应一条不存在的内容）</li>
+     *   <li><b>{@code comment_count} 能保持精确</b>：一次 {@code UPDATE} 就拿到
+     *       "删了几条回复"，扣减数天然准确</li>
+     *   <li><b>"上移"方案在契约里同样说不清</b>：被删父评论的子回复归属哪条一级评论？
+     *       {@code replyToName} 显示谁？如何参与游标分页？—— 三个问题都没有答案</li>
+     * </ul>
+     *
+     * <p><b>⚠️ 软删除而非物理删除</b>：与全项目一致（《数据库设计.md》第二章第 1 节）——
+     * <b>审核追溯需要看到"这里原本有什么"</b>。
+     *
+     * @param parentId 一级评论 ID
+     * @return 被隐藏的回复条数（用于扣减 {@code comment_count}）
+     */
+    @Update("UPDATE comment SET status = 'deleted', deleted_at = NOW() "
+            + "WHERE parent_id = #{parentId} AND deleted_at IS NULL")
+    int softDeleteRepliesByParentId(@Param("parentId") Long parentId);
 }

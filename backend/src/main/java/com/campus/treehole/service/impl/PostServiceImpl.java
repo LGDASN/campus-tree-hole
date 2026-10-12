@@ -1408,12 +1408,35 @@ public class PostServiceImpl implements PostService {
      * {@code SET like_count = <常量>} —— 那要求调用方先知道当前值，
      * 就又回到了"先查后写"的丢更新问题。
      * {@code setSql("like_count = like_count + 1")} 把加法交给数据库原子执行。
+     *
+     * <p><b>⭐⭐⭐ 这里有一个容易写错、且错了很难发现的地方：不能用
+     * {@code GREATEST(like_count - 1, 0)} 来兜底</b>
+     *
+     * <p>{@code post} 表的 {@code like_count} / {@code favorite_count} / {@code comment_count}
+     * 都是 <b>{@code INT UNSIGNED}</b>（见《数据库设计.md》）。而 MySQL 在
+     * <b>无符号列</b>上做减法时，<b>如果结果会变成负数，会在"计算"阶段就抛错</b>：
+     * <pre>
+     *   ERROR 1690 (22003): BIGINT UNSIGNED value is out of range in '(`post`.`like_count` - 1)'
+     * </pre>
+     * <b>{@code GREATEST} 是之后才求值的，根本来不及兜底。</b>
+     * 结果就是"<b>想防的负数没防住，反而把一个原本能完成的取消操作变成了 500</b>"。
+     *
+     * <p>本项目实测验证过三种写法在 {@code 计数 = 0} 时的表现：
+     * <table border="1">
+     *   <caption>兜底写法对比（计数为 0 时）</caption>
+     *   <tr><th>写法</th><th>结果</th></tr>
+     *   <tr><td>{@code GREATEST(c - 1, 0)}</td><td>❌ 报错 1690</td></tr>
+     *   <tr><td>{@code CAST(CAST(c AS SIGNED) - 1 AS UNSIGNED)}</td><td>❌ 报错 1264</td></tr>
+     *   <tr><td>{@code CASE WHEN c >= 1 THEN c - 1 ELSE 0 END}</td><td>✅ 得到 0</td></tr>
+     * </table>
+     * <b>只有 {@code CASE} 可行</b> —— 它在<b>做减法之前</b>就判断了，因此不会触发无符号溢出。
      */
     private void adjustCount(Long postId, String column, int delta) {
         // ⚠️ column 只可能来自本类的两个常量，不是用户输入，无注入风险
         String expr = delta > 0
                 ? column + " = " + column + " + 1"
-                : column + " = GREATEST(" + column + " - 1, 0)";
+                // ⭐ 必须是 CASE 而不是 GREATEST，见方法注释：无符号列减到负数会直接报错
+                : column + " = CASE WHEN " + column + " >= 1 THEN " + column + " - 1 ELSE 0 END";
         postMapper.update(null, new LambdaUpdateWrapper<Post>()
                 .eq(Post::getId, postId)
                 .setSql(expr));

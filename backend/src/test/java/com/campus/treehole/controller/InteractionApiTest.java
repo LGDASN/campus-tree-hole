@@ -269,6 +269,41 @@ class InteractionApiTest {
     }
 
     @Test
+    @DisplayName("⭐⭐⭐ 计数为 0 时取消点赞/收藏不报错（无符号列下溢的真实陷阱）")
+    void cancelDoesNotOverflowUnsignedCounters() throws Exception {
+        String token = register(PHONE_A);
+        Long postId = createPost(token, "无符号下溢测试帖");
+
+        // 先点赞，让记录存在，再人为把计数归零
+        // （模拟任何"冗余计数与真实记录数不一致"的情况 —— 冗余字段必然有这种可能）
+        assertEquals(0, toggle(token, postId, "like", false).path("code").asInt());
+        jdbcTemplate.update("UPDATE post SET like_count = 0 WHERE id = ?", postId);
+
+        JsonNode res = toggle(token, postId, "like", true);
+
+        assertEquals(0, res.path("code").asInt(),
+                "⭐⭐⭐ 计数为 0 时取消点赞**不能报错** —— like_count 是 INT UNSIGNED，"
+                        + "MySQL 在无符号列上减到负数会**在计算阶段直接抛 1690**："
+                        + "「BIGINT UNSIGNED value is out of range in '(`post`.`like_count` - 1)'」。"
+                        + "而 GREATEST(like_count - 1, 0) **来不及兜底**（它之后才求值）——"
+                        + "结果是「想防的负数没防住，反而把一个原本能完成的取消操作变成了 500」。"
+                        + "必须用 CASE WHEN like_count >= 1 THEN ... ELSE 0 END。实际："
+                        + res.path("code").asInt() + "：" + res.path("message").asText());
+        assertEquals(0, dbPost(postId).getLikeCount(), "计数应停在 0，不为负");
+
+        // ⭐ 收藏计数同理（favorite_count 也是无符号）
+        assertEquals(0, toggle(token, postId, "favorite", false).path("code").asInt());
+        jdbcTemplate.update("UPDATE post SET favorite_count = 0 WHERE id = ?", postId);
+        JsonNode resFav = toggle(token, postId, "favorite", true);
+        assertEquals(0, resFav.path("code").asInt(),
+                "⭐⭐ 取消收藏同样不该报错（favorite_count 也是 INT UNSIGNED）。实际："
+                        + resFav.path("code").asInt() + "：" + resFav.path("message").asText());
+        assertEquals(0, dbPost(postId).getFavoriteCount(), "收藏计数应停在 0");
+
+        System.out.println("[intr] ✅ 计数为 0 时取消点赞/收藏均不报错（CASE 兜底生效）");
+    }
+
+    @Test
     @DisplayName("⭐ 点赞→取消→再点赞：计数正确回到 1")
     void likeCancelRelike() throws Exception {
         String token = register(PHONE_A);

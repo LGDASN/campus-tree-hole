@@ -3,6 +3,7 @@ package com.campus.treehole.service;
 import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.CommentCreateRequest;
 import com.campus.treehole.dto.response.CommentCreateResponse;
+import com.campus.treehole.dto.response.CommentDeleteResponse;
 import com.campus.treehole.dto.response.CommentItemResponse;
 
 /**
@@ -110,4 +111,37 @@ public interface CommentService {
      */
     CursorResult<CommentItemResponse> listComments(Long postId, Long viewerUserId,
                                                     Long cursor, Integer size);
+
+    /**
+     * 删除评论 —— 对应 {@code DELETE /comments/{id}}（3.5.3）。
+     *
+     * <p><b>⭐ 只有评论者本人能删</b>（FR-INT-005）。
+     * 楼主删除他人评论（FR-INT-006）属 P1，本接口<b>不做</b> ——
+     * 它需要单独的路径（{@code DELETE /posts/{postId}/comments/{id}}）与
+     * 不同的权限模型，且<b>必须记入操作日志</b>
+     * （否则会成为"楼主随意删差评"的滥用通道）。
+     *
+     * <p><b>⭐⭐ 删一级评论会级联软删它的二级回复</b>（本项目在契约未明确处的取舍）：
+     * <ul>
+     *   <li><b>对话完整性</b>：删掉提问却留下回答，读者看到的是断裂的对话</li>
+     *   <li><b>{@code comment_count} 能保持精确</b>：一次 {@code UPDATE} 拿到真实条数</li>
+     *   <li><b>"上移"方案在契约里同样说不清</b>：归谁、{@code @} 谁、如何分页都没有答案</li>
+     * </ul>
+     *
+     * <p><b>⭐ 软删除保留记录</b>：与帖子删除同理，供审核追溯。
+     *
+     * <p><b>⚠️ 本方法会使 {@code post.comment_count} 递减</b>
+     * （减 1 + 被级联删除的回复数），且<b>用 {@code CASE} 兜底防止无符号下溢</b> ——
+     * ⚠️ <b>不能用 {@code GREATEST(count - N, 0)}</b>：{@code comment_count} 是
+     * {@code INT UNSIGNED}，MySQL 在无符号列上减到负数会<b>在计算阶段直接报错 1690</b>，
+     * {@code GREATEST} 来不及兜底（详见实现类的说明与实测对比）。
+     *
+     * @param commentId 评论 ID
+     * @param userId    当前登录用户（必须与评论作者一致）
+     * @return 被删评论 ID 与连带删除的回复数（供操作日志记快照、供前端给诚实提示）
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 评论不存在或已被删除 ·
+     *         {@code 10003} 不是本人发表的评论
+     */
+    CommentDeleteResponse deleteComment(Long commentId, Long userId);
 }

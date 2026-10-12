@@ -1,5 +1,8 @@
 package com.campus.treehole.controller;
 
+import com.campus.treehole.common.annotation.LogOperation;
+import com.campus.treehole.dto.response.CommentDeleteResponse;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.response.CommentItemResponse;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -18,25 +21,36 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * 评论接口（《接口文档.md》3.5）。
+ * 评论接口（《接口文档.md》3.5）—— 发表 / 列表 / 删除。
  *
- * <p><b>当前实现范围</b>：发表评论 3.5.1。
- * 评论列表 3.5.2 与删除评论 3.5.3 在后续任务中补充。
+ * <p><b>⭐⭐ 本类刻意<b>不写</b>类级 {@code @RequestMapping}，每个方法写全路径</b>
  *
- * <p><b>⚠️ 删除评论（3.5.3）的路径是 {@code /comments/{id}}，不带 {@code /posts} 前缀</b> ——
- * 它属于另一个资源路径。届时若加在本类，需要看 Spring 是否允许类级
- * {@code @RequestMapping("/posts")} 下声明一个绝对路径映射
- * （**不允许** —— 类级前缀会拼上去），因此删除接口应当放在单独的 Controller
- * 或改用方法级完整路径。这里先把这一点记下来，避免届时误加导致 404。
+ * <p>原因：评论的三个接口<b>分属两个不同的资源路径</b>：
+ * <table border="1">
+ *   <caption>路径分布</caption>
+ *   <tr><th>接口</th><th>路径</th></tr>
+ *   <tr><td>3.5.1 发表评论</td><td>{@code POST /posts/{id}/comments}</td></tr>
+ *   <tr><td>3.5.2 评论列表</td><td>{@code GET /posts/{id}/comments}</td></tr>
+ *   <tr><td>3.5.3 删除评论</td><td>{@code DELETE /comments/{id}} ← <b>没有 {@code /posts} 前缀</b></td></tr>
+ * </table>
+ *
+ * <p><b>⚠️ Spring 的类级 {@code @RequestMapping} 是"强制前缀"</b>：
+ * 它会在每个方法路径前拼接 —— 方法里写以 {@code /} 开头的路径<b>也无法覆盖</b>。
+ * 因此若保留 {@code @RequestMapping("/posts")}，删除接口会变成
+ * {@code /posts/comments/{id}}，<b>而契约要求 {@code /comments/{id}}</b> ——
+ * 前端按契约调用会直接 404，且<b>从代码上看不出任何问题</b>。
+ *
+ * <p><b>⭐ 为什么选择"去掉类级前缀"而不是"拆成两个 Controller"</b>：
+ * 拆开会让"评论相关的三个接口"分散在两个文件里，
+ * 将来改评论逻辑（如统一的权限或限流）容易漏掉其中一个。
+ * 去掉前缀后三个接口仍在一处，代价只是每个方法多写几个字符 —— <b>这个交换是划算的</b>。
  */
 @Slf4j
 @Tag(name = "06. 评论", description = "发表评论 / 评论列表 / 删除评论")
 @RestController
-@RequestMapping("/posts")
 @RequiredArgsConstructor
 public class CommentController {
 
@@ -95,7 +109,7 @@ public class CommentController {
                     **`parentId` 指向二级评论**、命中 reject 级词条）。
                     """)
     @RequireLogin
-    @PostMapping("/{id}/comments")
+    @PostMapping("/posts/{id}/comments")
     public Result<CommentCreateResponse> createComment(
             @PathVariable Long id,
             @Valid @RequestBody CommentCreateRequest request) {
@@ -160,7 +174,7 @@ public class CommentController {
                     **错误码**：`10004`（帖子不存在）· `20002`（帖子已删除 / 已销毁 / 不可见）·
                     `10001`（`size` 超 20 或非正、`cursor` 非正）。
                     """)
-    @GetMapping("/{id}/comments")
+    @GetMapping("/posts/{id}/comments")
     public Result<CursorResult<CommentItemResponse>> listComments(
             @PathVariable Long id,
             @RequestParam(required = false) Long cursor,
@@ -168,5 +182,71 @@ public class CommentController {
         // ⭐ 公开接口：用 getUserIdOrNull（游客为 null → 只看已发布评论）
         Long viewerUserId = UserContext.getUserIdOrNull();
         return Result.success(commentService.listComments(id, viewerUserId, cursor, size));
+    }
+
+    /**
+     * 删除评论 —— {@code DELETE /comments/{id}}（3.5.3）。
+     *
+     * <p><b>⚠️ 注意路径<b>不带</b> {@code /posts}</b> ——
+     * 这正是本类不写类级 {@code @RequestMapping} 的原因（见类注释）。
+     *
+     * <p><b>⭐ 只有评论者本人能删</b>（FR-INT-005）。
+     *
+     * <p><b>⭐⭐ 删一级评论会级联软删它的二级回复</b>：
+     * 删掉提问却留下回答，读者看到的是断裂的对话；
+     * 且这样 {@code comment_count} 能保持精确。
+     *
+     * <p><b>⭐⭐ 本接口记入操作日志</b>（FR-INT-005 明确要求"软删除，保留操作日志"）：
+     * <ul>
+     *   <li>{@code action = "DELETE_COMMENT"}、{@code target = "comment"} ——
+     *       这两个取值在 {@code operation_log} 的建表注释里<b>已经预定义</b>，
+     *       说明设计时本就打算记录评论删除</li>
+     *   <li>返回 {@link CommentDeleteResponse} 而非 {@code Void}，
+     *       使切面能取到 {@code target_id} 与 {@code after_snapshot} ——
+     *       <b>否则日志的 {@code target_id} 会是 null，审计时查不到"这条日志说的是哪条评论"</b>
+     *       （不报错，只是悄悄失去追溯能力）</li>
+     *   <li>快照只含 {@code id / status / deletedReplyCount}，<b>绝不含评论正文</b> ——
+     *       {@code operation_log} 是长期留存表，把正文复制进去等于让"已删除"的内容永久可读</li>
+     * </ul>
+     *
+     * <p><b>⚠️ 楼主删除他人评论（FR-INT-006）属 P1，本接口不做</b>：
+     * 它需要单独的路径（{@code DELETE /posts/{postId}/comments/{id}}）与不同的权限模型，
+     * 且必须记入操作日志 —— 否则会成为"楼主随意删差评"的滥用通道。
+     */
+    @Operation(summary = "删除评论",
+            description = """
+                    软删除自己发表的评论。**只有评论者本人能删**（FR-INT-005）。
+
+                    ⚠️ **路径不带 `/posts`**：`DELETE /comments/{id}`。
+
+                    **⭐⭐ 删一级评论会级联软删它的二级回复**（本项目在契约未明确处的取舍）：
+                    · **对话完整性** —— 删掉提问却留下回答，读者看到的是断裂的对话
+                    （"谢谢"在回应一条不存在的内容）
+                    · **`comment_count` 能保持精确** —— 一次 `UPDATE` 拿到真实条数
+                    · **"上移"方案在契约里同样说不清** —— 被删父评论的子回复归属哪条一级评论？
+                    `replyToName` 显示谁？如何参与游标分页？三个问题都没有答案
+
+                    响应里的 `deletedReplyCount` 告诉调用方**连带删了几条回复** ——
+                    否则用户会以为"只删了我那一条"，而实际上别人的回复也一起消失了。
+
+                    **⭐ 软删除保留记录**：与帖子删除同理，供审核追溯。
+
+                    **⭐⭐ 本接口记入操作日志**（FR-INT-005）：
+                    `action = DELETE_COMMENT`、`target = comment`（两者在建表注释里已预定义）。
+                    快照**只含 `id` / `status` / `deletedReplyCount`，绝不含评论正文** ——
+                    `operation_log` 是长期留存表，把正文复制进去等于让"已删除"的内容永久可读。
+
+                    **⚠️ 楼主删除他人评论（FR-INT-006）属 P1，本接口不做。**
+
+                    **错误码**：`10004`（评论不存在或已被删除）·
+                    `10003`（不是本人发表的评论）· `10002`（未登录）。
+                    """)
+    @LogOperation(action = "DELETE_COMMENT", target = "comment",
+            reason = "用户删除自己发表的评论")
+    @RequireLogin
+    @DeleteMapping("/comments/{id}")
+    public Result<CommentDeleteResponse> deleteComment(@PathVariable Long id) {
+        Long userId = UserContext.requireUserId();
+        return Result.success(commentService.deleteComment(id, userId));
     }
 }

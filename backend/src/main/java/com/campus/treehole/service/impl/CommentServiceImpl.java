@@ -2,6 +2,7 @@ package com.campus.treehole.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.campus.treehole.common.result.CursorResult;
+import com.campus.treehole.dto.response.CommentDeleteResponse;
 import com.campus.treehole.dto.response.CommentItemResponse;
 import com.campus.treehole.dto.response.CommentReplyResponse;
 import com.campus.treehole.entity.AnonymousIdentity;
@@ -598,6 +599,112 @@ public class CommentServiceImpl implements CommentService {
             throw new BizException(ErrorCode.PARAM_ERROR, "cursor 必须为正整数");
         }
         return cursor;
+    }
+
+    // ==================================================================================
+    //  删除评论 3.5.3
+    // ==================================================================================
+
+    /**
+     * 删除评论 —— {@code DELETE /comments/{id}}（3.5.3）。
+     *
+     * <p><b>⭐ 执行顺序</b>：
+     * <ol>
+     *   <li>查评论（{@code @TableLogic} 自动过滤已删除 → 已删的走到"不存在"分支）</li>
+     *   <li>校验归属（只能删自己的）</li>
+     *   <li>若是一级评论：<b>先级联软删回复并拿到条数</b></li>
+     *   <li>软删评论本身（拿到真实影响行数）</li>
+     *   <li>按"1 + 回复数"扣减 {@code post.comment_count}</li>
+     * </ol>
+     *
+     * <p><b>⭐⭐ 第 3 步必须在第 4 步之前</b>：级联删除靠 {@code parent_id} 定位回复，
+     * 而父评论一旦被标记删除，虽然 {@code parent_id} 字段还在、
+     * 但<b>若先查后删的中间有并发写入，顺序颠倒会让"新插入的回复"逃过级联</b>。
+     * 先删子再删父，能保证"父被删时，其下不存在未处理的回复"。
+     *
+     * <p><b>⚠️ 扣减用真实影响行数，不用"预先计算的数量"</b>：
+     * {@code UPDATE} 的返回值是数据库给出的权威结果；
+     * 若先查出数量再扣减，两次操作之间被并发穿插就会对不上。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public CommentDeleteResponse deleteComment(Long commentId, Long userId) {
+        // ---- 1. 查评论（已删除的查不到 → 走到"不存在"分支，这正是我们要的）----
+        Comment comment = commentMapper.selectById(commentId);
+        if (comment == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "评论不存在或已被删除");
+        }
+
+        // ---- 2. 归属校验：只能删自己的评论 ----
+        if (!isCommentOwner(comment, userId)) {
+            log.warn("⭐ 试图删除他人的评论：commentId={}, 操作人={}", commentId, userId);
+            // ⚠️ 返回 10003 而不是 10004：这里**承认评论存在**，
+            //    因为评论是公开可见的，用户本来就能看到它 ——
+            //    谎称"不存在"没有意义，反而让前端无法给出准确提示。
+            throw new BizException(ErrorCode.FORBIDDEN, "只能删除自己的评论");
+        }
+
+        // ---- 3. 若是一级评论：级联软删其二级回复（先删子，见方法注释）----
+        int deletedReplies = 0;
+        if (comment.getParentId() == null) {
+            deletedReplies = commentMapper.softDeleteRepliesByParentId(commentId);
+            if (deletedReplies > 0) {
+                log.info("删除一级评论时级联删除了 {} 条回复：commentId={}", deletedReplies, commentId);
+            }
+        }
+
+        // ---- 4. 软删评论本身 ----
+        int affected = commentMapper.softDeleteById(commentId);
+        if (affected == 0) {
+            // ⚠️ 能走到这里说明：查出来时还在、删除时已被删（并发）。
+            //    此时**不能**继续扣减计数 —— 那次删除已经扣过了，再扣就是重复扣减。
+            log.warn("⭐ 并发删除：评论在查询与删除之间已被删除，本次不扣减计数：commentId={}", commentId);
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "评论已被删除");
+        }
+
+        // ---- 5. 扣减帖子评论数（1 条评论 + 级联删除的回复数）----
+        //    ⭐⭐⭐ 必须用 CASE 而不是 GREATEST(..., 0)，原因很反直觉：
+        //       comment_count 是 **INT UNSIGNED**。MySQL 在无符号列上做减法时，
+        //       只要结果会变成负数，**在"计算"阶段就抛错**：
+        //         ERROR 1690: BIGINT UNSIGNED value is out of range in '(`post`.`comment_count` - 1)'
+        //       GREATEST 是之后才求值的，**根本来不及兜底** ——
+        //       结果就是"想防的负数没防住，反而把一个原本能完成的删除变成了 500"。
+        //       实测三种写法（计数为 0 时）：GREATEST ❌1690 / CAST 成有符号 ❌1264 / CASE ✅0。
+        //       CASE 在**做减法之前**就判断，因此不会触发无符号溢出。
+        int total = 1 + deletedReplies;
+        postMapper.update(null, new LambdaUpdateWrapper<Post>()
+                .eq(Post::getId, comment.getPostId())
+                .setSql("comment_count = CASE WHEN comment_count >= " + total
+                        + " THEN comment_count - " + total + " ELSE 0 END"));
+
+        log.info("删除评论成功：commentId={}, postId={}, userId={}, 级联回复={}",
+                commentId, comment.getPostId(), userId, deletedReplies);
+
+        CommentDeleteResponse resp = new CommentDeleteResponse();
+        resp.setCommentId(commentId);
+        resp.setDeletedReplyCount(deletedReplies);
+        resp.setDeletedAt(LocalDateTime.now());
+        return resp;
+    }
+
+    /**
+     * 判断评论是否属于该用户。
+     *
+     * <p><b>⚠️ 必须经身份反查</b>：{@code Comment} 实体里**没有 {@code userId}**
+     * （匿名隔离的设计要求），只有 {@code anonymousIdentityId}。
+     *
+     * <p><b>⭐ 为什么不复用 {@code AuthService.ownerIdOfPost}</b>：
+     * 那个方法只服务"帖子"（先查 post 拿 identity，再查 identity 拿 userId）。
+     * 评论需要**同一个两步逻辑但起点不同** —— 强行复用会让那个方法的语义变模糊
+     * （它现在明确叫"ownerIdOfPost"）。
+     * <b>宁可多写一个私有方法，也不要让一个方法开始"什么都查"。</b>
+     */
+    private boolean isCommentOwner(Comment comment, Long userId) {
+        if (userId == null || comment.getAnonymousIdentityId() == null) {
+            return false;
+        }
+        AnonymousIdentity identity = identityMapper.selectById(comment.getAnonymousIdentityId());
+        return identity != null && userId.equals(identity.getUserId());
     }
 
     // ==================================================================================
