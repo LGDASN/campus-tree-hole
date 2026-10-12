@@ -6,6 +6,7 @@ import com.campus.treehole.dto.request.PostUpdateRequest;
 import com.campus.treehole.dto.response.FeedItemResponse;
 import com.campus.treehole.dto.response.PostCreateResponse;
 import com.campus.treehole.dto.response.PostDetailResponse;
+import com.campus.treehole.dto.response.PostInteractionResponse;
 import com.campus.treehole.dto.response.PostUpdateResponse;
 
 /**
@@ -228,4 +229,42 @@ public interface PostService {
      *         {@code 20002} 已删除 / 已销毁 / 无权查看该状态的内容
      */
     PostDetailResponse getPostDetail(Long postId, Long viewerUserId);
+
+    /**
+     * 点赞 / 取消点赞 —— 对应 {@code POST /posts/{id}/like}（3.5.4）。
+     *
+     * <p><b>⭐⭐ 去重键必须是 {@code user_id}，不能是 {@code anonymousIdentityId}</b>（BR-024）：
+     * 若按匿名身份去重，用户只要<b>重新发一个帖子拿到新身份</b>，
+     * 就能对同一条内容重复点赞 —— <b>热度排序立刻失真，而且这是刷赞最省力的路径</b>。
+     * <br>实现靠唯一索引 {@code uk_user_target_type(user_id, target_type, target_id, type)}。
+     *
+     * <p><b>⭐ 重复点赞返回幂等成功，不报 {@code 20004}</b>：
+     * 用户连点两次是常见误操作（网络慢时尤其）。报错会让用户困惑，
+     * 而幂等语义下第二次请求只是"返回当前状态、计数不变" —— 更友好也更符合直觉。
+     *
+     * <p><b>⭐⭐ 计数必须用数据库原子自增</b>（{@code SET like_count = like_count + 1}）：
+     * 写成"查出旧值、加一、写回"在并发下会<b>丢更新</b> ——
+     * 两个人同时点赞，可能只 +1。
+     *
+     * @param postId       帖子 ID
+     * @param viewerUserId 当前登录用户（必填，接口要求登录）
+     * @param cancel       {@code true} = 取消点赞
+     * @return 操作后的状态与**权威计数**
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 帖子不存在 · {@code 20002} 已删除 / 已销毁 / 不可见
+     */
+    PostInteractionResponse toggleLike(Long postId, Long viewerUserId, boolean cancel);
+
+    /**
+     * 收藏 / 取消收藏 —— 对应 {@code POST /posts/{id}/favorite}（3.5.5）。
+     *
+     * <p>与点赞<b>完全同构</b>（共用 {@code like_record} 表，靠 {@code type} 区分），
+     * 因此实现上与 {@link #toggleLike} 共用同一段逻辑，只是换一个 {@code type} 与计数字段。
+     *
+     * <p><b>⚠️ 收藏列表仅本人可见</b>（FR-INT-002）：{@code GET /user/favorites} 已鉴权。
+     * 本方法只负责写入侧。
+     *
+     * @see #toggleLike(Long, Long, boolean)
+     */
+    PostInteractionResponse toggleFavorite(Long postId, Long viewerUserId, boolean cancel);
 }

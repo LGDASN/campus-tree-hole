@@ -6,6 +6,8 @@ import com.campus.treehole.security.UserContext;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import com.campus.treehole.common.result.Result;
+import com.campus.treehole.dto.request.InteractionRequest;
+import com.campus.treehole.dto.response.PostInteractionResponse;
 import com.campus.treehole.dto.request.PostCreateRequest;
 import com.campus.treehole.dto.response.PostCreateResponse;
 import com.campus.treehole.security.annotation.RequireLogin;
@@ -346,5 +348,80 @@ public class PostController {
         // ⭐ 公开接口：用 getUserIdOrNull（游客为 null → isAuthor / liked / favorited 恒 false）
         Long viewerUserId = UserContext.getUserIdOrNull();
         return Result.success(postService.getPostDetail(id, viewerUserId));
+    }
+
+    /**
+     * 点赞 / 取消点赞 —— {@code POST /posts/{id}/like}（3.5.4）。
+     *
+     * <p><b>⭐⭐ 去重键是 {@code user_id} 而不是匿名身份</b>（BR-024）：
+     * 若按匿名身份去重，用户只要<b>重新发一个帖子拿到新身份</b>，
+     * 就能对同一条内容重复点赞 —— <b>热度排序立刻失真，而且这是刷赞最省力的路径</b>。
+     *
+     * <p><b>⭐ 重复点赞返回幂等成功而不是 {@code 20004}</b>：
+     * 用户连点两次是常见误操作（网络慢时尤其），报错会让人困惑。
+     * 幂等语义下第二次请求只是"返回当前状态、计数不变"。
+     *
+     * <p><b>⭐⭐ 计数用数据库原子自增</b>（{@code SET like_count = like_count + 1}）：
+     * "先查后写"在并发下会<b>丢更新</b>。
+     */
+    @Operation(summary = "点赞 / 取消点赞",
+            description = """
+                    点赞或取消点赞（同一接口用 `cancel` 参数区分），返回最新点赞数与状态。
+
+                    **⭐⭐ 去重键是 `user_id`，不是匿名身份**（BR-024）：
+                    若按匿名身份去重，用户只要**重新发一个帖子拿到新身份**，
+                    就能对同一条内容重复点赞 —— **热度排序立刻失真**，
+                    而且这是刷赞最省力的路径。实现靠唯一索引
+                    `uk_user_target_type (user_id, target_type, target_id, type)`。
+
+                    **⭐ 幂等语义：重复请求返回成功而非 `20004`**：
+                    用户连点两次是常见误操作。第二次请求返回**当前状态、计数不变**。
+
+                    **⭐ 返回权威计数**：响应里的 `likeCount` 是数据库中的真实值，
+                    前端不必自己 `+1`（那样在别人同时点赞时会显示错误数字）。
+
+                    **错误码**：`10004`（帖子不存在）·
+                    `20002`（已删除 / 已销毁 / 不可见）。
+                    """)
+    @RequireLogin
+    @PostMapping("/{id}/like")
+    public Result<PostInteractionResponse> toggleLike(
+            @PathVariable Long id,
+            @RequestBody(required = false) InteractionRequest request) {
+        Long userId = UserContext.requireUserId();
+        boolean cancel = request != null && request.isCancel();
+        return Result.success(postService.toggleLike(id, userId, cancel));
+    }
+
+    /**
+     * 收藏 / 取消收藏 —— {@code POST /posts/{id}/favorite}（3.5.5）。
+     *
+     * <p>与点赞<b>完全同构</b>（共用 {@code like_record} 表，靠 {@code type} 区分），
+     * 因此行为、幂等语义、并发处理都一致。
+     *
+     * <p><b>⚠️ 收藏列表仅本人可见</b>（FR-INT-002）。
+     */
+    @Operation(summary = "收藏 / 取消收藏",
+            description = """
+                    收藏或取消收藏，逻辑与点赞同构。
+
+                    **⭐ 收藏与点赞共用 `like_record` 表**，靠 `type` 区分（`like` / `favorite`）——
+                    两张表字段完全一样，合并可少维护一张表、少写一套 Mapper。
+                    唯一索引把 `type` 纳入去重键，两者互不干扰。
+
+                    **⭐ 幂等语义与并发处理与点赞一致**（见 3.5.4）。
+
+                    **⚠️ 收藏列表仅本人可见**（FR-INT-002）。
+
+                    **错误码**：`10004`（帖子不存在）· `20002`（已删除 / 已销毁 / 不可见）。
+                    """)
+    @RequireLogin
+    @PostMapping("/{id}/favorite")
+    public Result<PostInteractionResponse> toggleFavorite(
+            @PathVariable Long id,
+            @RequestBody(required = false) InteractionRequest request) {
+        Long userId = UserContext.requireUserId();
+        boolean cancel = request != null && request.isCancel();
+        return Result.success(postService.toggleFavorite(id, userId, cancel));
     }
 }

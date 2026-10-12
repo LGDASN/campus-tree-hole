@@ -10,6 +10,8 @@ import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.PostCreateRequest;
 import com.campus.treehole.dto.request.PostUpdateRequest;
 import com.campus.treehole.dto.response.AiReplyVO;
+import com.campus.treehole.dto.response.PostInteractionResponse;
+import org.springframework.dao.DuplicateKeyException;
 import com.campus.treehole.dto.response.PostDetailResponse;
 import com.campus.treehole.entity.AiReply;
 import com.campus.treehole.mapper.AiReplyMapper;
@@ -1064,6 +1066,192 @@ public class PostServiceImpl implements PostService {
         vo.setAiDisclosureText((disclosure == null || disclosure.isBlank())
                 ? "本回复由 AI 生成" : disclosure);
         return vo;
+    }
+
+    // ==================================================================================
+    //  点赞 / 收藏 3.5.4 / 3.5.5
+    // ==================================================================================
+
+    /** 计数列名（用于原子自增的 setSql —— 条件构造器无法表达 {@code col = col + 1}） */
+    private static final String COL_LIKE_COUNT = "like_count";
+    private static final String COL_FAVORITE_COUNT = "favorite_count";
+
+    /**
+     * 点赞 / 取消点赞 —— {@code POST /posts/{id}/like}（3.5.4）。
+     *
+     * @see #toggleInteraction 全部设计说明都在那里（点赞与收藏共用同一段逻辑）
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PostInteractionResponse toggleLike(Long postId, Long viewerUserId, boolean cancel) {
+        int[] result = toggleInteraction(postId, viewerUserId, TYPE_LIKE, COL_LIKE_COUNT, cancel);
+        PostInteractionResponse resp = new PostInteractionResponse();
+        resp.setLiked(!cancel);
+        resp.setLikeCount(result[1]);
+        // ⚠️ 收藏相关字段刻意留 null（本接口契约只返回 liked + likeCount）
+        return resp;
+    }
+
+    /**
+     * 收藏 / 取消收藏 —— {@code POST /posts/{id}/favorite}（3.5.5）。
+     *
+     * @see #toggleInteraction
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public PostInteractionResponse toggleFavorite(Long postId, Long viewerUserId, boolean cancel) {
+        int[] result = toggleInteraction(postId, viewerUserId, TYPE_FAVORITE, COL_FAVORITE_COUNT, cancel);
+        PostInteractionResponse resp = new PostInteractionResponse();
+        resp.setFavorited(!cancel);
+        resp.setFavoriteCount(result[1]);
+        return resp;
+    }
+
+    /**
+     * 点赞与收藏的**共用逻辑** —— 幂等写入 + 原子计数。
+     *
+     * <p><b>⭐⭐ 为什么点赞与收藏能共用一段逻辑</b>：
+     * 它们在数据层是同一张表（{@code like_record}），只靠 {@code type} 区分，
+     * 行为完全同构（幂等 + 原子自增）。
+     * <b>合并实现可以避免"两套代码各自演化"</b> ——
+     * 那种情况下极易出现"点赞修了并发问题、收藏忘了修"。
+     *
+     * <p><b>⭐ 执行步骤</b>：
+     * <ol>
+     *   <li>校验帖子存在且**可互动**（未删除 / 未销毁 / 对当前用户可见）</li>
+     *   <li><b>点赞</b>：{@code INSERT} + 捕获 {@code DuplicateKeyException} 视为幂等成功<br>
+     *       <b>取消</b>：{@code DELETE}，影响行数为 0 也视为幂等成功</li>
+     *   <li><b>仅当"状态真的发生了变化"时才动计数</b>（见下方说明）</li>
+     *   <li>回读权威计数并返回</li>
+     * </ol>
+     *
+     * <p><b>⭐⭐ 第 3 步是幂等的关键</b>：
+     * 若不做这个判断，重复点赞会再次 {@code +1} ——
+     * 计数与实际记录数就<b>永久不一致</b>了，
+     * 而接口返回依然是"成功"（<b>这种问题只有对账时才会发现</b>）。
+     *
+     * <p><b>⭐⭐ 计数用数据库原子自增</b>（{@code SET like_count = like_count + 1}）：
+     * "查出旧值 → 加一 → 写回"在并发下会<b>丢更新</b> ——
+     * 两个人同时点赞可能只 +1。
+     *
+     * <p><b>⚠️ 自减用 {@code GREATEST(count - 1, 0)} 兜底</b>：
+     * 理论上计数不会小于 0（有记录才 +1、删了才 -1），
+     * 但历史数据或人工干预可能让它已经是 0。
+     * 兜底保证<b>计数永远不会变成负数</b> —— 前端展示"-1 个赞"是明显的 bug 观感。
+     *
+     * @param type   {@code like} / {@code favorite}
+     * @param column 要更新的计数字段名（{@code like_count} / {@code favorite_count}）
+     * @param cancel 是否取消
+     * @return {@code [本次是否真的改变了状态, 最新计数]}
+     */
+    private int[] toggleInteraction(Long postId, Long viewerUserId, String type,
+                                    String column, boolean cancel) {
+        // ---- 1. 校验帖子可互动 ----
+        requireInteractable(postId, viewerUserId);
+
+        int changed;
+        if (cancel) {
+            // ---- 2a. 取消：删记录 ----
+            changed = likeRecordMapper.delete(new LambdaQueryWrapper<LikeRecord>()
+                    .eq(LikeRecord::getUserId, viewerUserId)
+                    .eq(LikeRecord::getTargetType, TARGET_POST)
+                    .eq(LikeRecord::getTargetId, postId)
+                    .eq(LikeRecord::getType, type));
+            if (changed > 0) {
+                adjustCount(postId, column, -1);
+            }
+        } else {
+            // ---- 2b. 点赞：插记录 ----
+            LikeRecord record = new LikeRecord();
+            record.setUserId(viewerUserId);
+            record.setTargetType(TARGET_POST);
+            record.setTargetId(postId);
+            record.setType(type);
+            try {
+                changed = likeRecordMapper.insert(record);
+            } catch (DuplicateKeyException e) {
+                // ⭐⭐ 命中唯一索引 uk_user_target_type → 已经点过赞了。
+                //    这是**幂等成功**，不是错误：用户连点两次是常见误操作
+                //    （网络慢时尤其），报错会让人困惑；返回当前状态更友好。
+                //    ⚠️ 这里必须把 changed 置 0 —— 否则会重复 +1，计数永久失真。
+                changed = 0;
+                log.debug("重复{}（幂等成功）：userId={}, postId={}",
+                        TYPE_LIKE.equals(type) ? "点赞" : "收藏", viewerUserId, postId);
+            }
+            if (changed > 0) {
+                adjustCount(postId, column, 1);
+            }
+        }
+
+        // ---- 3. 回读权威计数 ----
+        //    ⭐ 回读而不是"本地算"：并发下别人可能也在点赞，
+        //      本地算出来的值会与库里不一致（用户刷新后数字会跳变）。
+        Post post = postMapper.selectById(postId);
+        int latest = TYPE_LIKE.equals(type) ? post.getLikeCount() : post.getFavoriteCount();
+        return new int[]{changed, latest};
+    }
+
+    /**
+     * 原子调整计数（{@code ±1}），并保证不小于 0。
+     *
+     * <p><b>⭐ 为什么用 {@code setSql} 而不是 {@code set}</b>：
+     * 条件构造器的 {@code set(Post::getLikeCount, value)} 会生成
+     * {@code SET like_count = <常量>} —— 那要求调用方先知道当前值，
+     * 就又回到了"先查后写"的丢更新问题。
+     * {@code setSql("like_count = like_count + 1")} 把加法交给数据库原子执行。
+     */
+    private void adjustCount(Long postId, String column, int delta) {
+        // ⚠️ column 只可能来自本类的两个常量，不是用户输入，无注入风险
+        String expr = delta > 0
+                ? column + " = " + column + " + 1"
+                : column + " = GREATEST(" + column + " - 1, 0)";
+        postMapper.update(null, new LambdaUpdateWrapper<Post>()
+                .eq(Post::getId, postId)
+                .setSql(expr));
+    }
+
+    /**
+     * 校验帖子存在且**可以互动**。
+     *
+     * <p><b>⭐ "可互动"的口径与详情页可见性保持一致</b> ——
+     * 能看到的才能互动。若两处口径不一致，会出现
+     * "看不到但能点赞"这种荒谬情况（前端不展示按钮，但脚本可以直接调接口）。
+     *
+     * <p>具体规则：
+     * <ul>
+     *   <li>不存在 → {@code 10004}</li>
+     *   <li>已删除 / 已销毁 → {@code 20002}</li>
+     *   <li>非公开状态（{@code self_only} / {@code pending} / {@code blocked}）
+     *       且<b>不是作者本人</b> → {@code 20002}</li>
+     * </ul>
+     *
+     * <p><b>⚠️ 作者可以给自己的内容点赞</b>：文档没有禁止，
+     * 且"作者给自己点赞"在树洞场景下没有流量变现动机，属于中性行为。
+     * 若将来要禁止，改这一处即可。
+     */
+    private void requireInteractable(Long postId, Long viewerUserId) {
+        if (postMapper.existsIgnoringLogicDelete(postId) == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        Post post = postMapper.selectById(postId);
+        if (post == null) {
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已删除");
+        }
+        if (post.getDestroyedAt() != null
+                || PostStatus.DESTROYED.getCode().equals(post.getStatus())) {
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已销毁，无法互动");
+        }
+
+        // 非公开状态只有作者可互动（与详情页可见性一致）
+        String status = post.getStatus();
+        if (!PostStatus.PUBLISHED.getCode().equals(status)) {
+            Long ownerId = authService.ownerIdOfPost(postId);
+            boolean isAuthor = viewerUserId != null && ownerId != null && ownerId.equals(viewerUserId);
+            if (!isAuthor) {
+                // ⚠️ 同样返回 20002 而不是 10003：不承认"这条内容存在"
+                throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容不可见，无法互动");
+            }
+        }
     }
 
     // ==================================================================================
