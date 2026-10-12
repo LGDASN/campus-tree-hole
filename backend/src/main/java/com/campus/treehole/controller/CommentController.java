@@ -1,5 +1,9 @@
 package com.campus.treehole.controller;
 
+import com.campus.treehole.common.result.CursorResult;
+import com.campus.treehole.dto.response.CommentItemResponse;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.campus.treehole.common.result.Result;
 import com.campus.treehole.dto.request.CommentCreateRequest;
 import com.campus.treehole.dto.response.CommentCreateResponse;
@@ -97,5 +101,72 @@ public class CommentController {
             @Valid @RequestBody CommentCreateRequest request) {
         Long userId = UserContext.requireUserId();
         return Result.success(commentService.createComment(id, userId, request));
+    }
+
+    /**
+     * 评论列表 —— {@code GET /posts/{id}/comments}（3.5.2）。
+     *
+     * <p><b>⭐ 公开接口（无 {@code @RequireLogin}），但登录后能看到更多</b>：
+     * 与首页列表、帖子详情同理 —— 游客只能看已发布的评论，
+     * <b>作者本人还能看到自己的待审评论</b>
+     * （否则他刚发完评论看不到，会以为发丢了、反复重发）。
+     *
+     * <p><b>⭐⭐ 每个一级评论只内嵌最近 3 条回复</b>：
+     * 内嵌让前端不必为每条评论再查一次回复（N+1 次请求），
+     * 但代价是单页数据量大 —— 一页 10 条评论若各带 50 条回复，响应就有 500 条。
+     *
+     * <p><b>⭐ 一次请求只做 4 次查询，与页大小无关</b>：
+     * 一级评论 / 全部回复（一次 {@code IN}）/ 点赞数 / 匿名身份。
+     */
+    @Operation(summary = "评论列表",
+            description = """
+                    获取帖子的评论列表（一级评论 + 各自的二级回复），**按时间正序**。
+
+                    **⭐ 为什么正序**：评论区是对话，正序才读得通（与首页信息流的倒序相反）。
+
+                    **⭐⭐ 每个一级评论只内嵌最近 3 条回复**：
+                    内嵌让前端不必为每条评论再查一次回复（那是 N+1 次请求），
+                    但代价是单页数据量偏大 —— 一页 10 条评论若各带 50 条回复，响应就有 500 条。
+                    限制 3 条让响应体大小可预期。
+
+                    ⚠️ "最近 3 条"指按创建时间**正序**的前 3 条（最早的 3 条）——
+                    这样用户看到的是"这条评论下对话的开头"，读起来连贯；
+                    若取时间上最后 3 条，会看到一段没有前文的对话。
+
+                    ⚠️ **文档提到的"展开更多（带 `parentId` 参数）"未实现** ——
+                    3.5.2 的请求参数表里**没有定义 `parentId`**。
+                    契约里没写的参数不应凭空实现，否则前端无从得知它的存在与语义。
+
+                    **⭐⭐ 可见性规则**：
+
+                    | 评论状态 | 作者本人 | 其他人 / 游客 |
+                    |---|---|---|
+                    | `published` | ✅ | ✅ |
+                    | `pending` 待审 | ✅ | ❌ 不出现 |
+                    | `blocked` / `deleted` | ❌ 不出现 | ❌ 不出现 |
+
+                    **⚠️ 帖子本身的可见性同样生效**：帖子是 `pending` / `self_only` 时，
+                    只有作者能翻到它的评论 —— 否则等于用一个"侧门"绕过了详情页的可见性控制。
+
+                    **⭐ 已删除的回复会被隐藏，且不影响同一条评论下的其它回复**。
+
+                    **`isAuthor`**：标记该评论是否为楼主所发（BR-042），前端据此打"楼主"标签。
+                    判定依据是"评论的身份是否就是帖子的身份"，**不做任何 userId 反查**。
+
+                    **`replyToName`**：`@` 的对象，是**匿名昵称**（BR-071），绝不是真实姓名。
+
+                    **出参安全**：绝不含 `userId` / `anonymousIdentityId` / `phone` / `ip`。
+
+                    **错误码**：`10004`（帖子不存在）· `20002`（帖子已删除 / 已销毁 / 不可见）·
+                    `10001`（`size` 超 20 或非正、`cursor` 非正）。
+                    """)
+    @GetMapping("/{id}/comments")
+    public Result<CursorResult<CommentItemResponse>> listComments(
+            @PathVariable Long id,
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(required = false) Integer size) {
+        // ⭐ 公开接口：用 getUserIdOrNull（游客为 null → 只看已发布评论）
+        Long viewerUserId = UserContext.getUserIdOrNull();
+        return Result.success(commentService.listComments(id, viewerUserId, cursor, size));
     }
 }

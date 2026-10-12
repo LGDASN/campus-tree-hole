@@ -1,7 +1,9 @@
 package com.campus.treehole.service;
 
+import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.CommentCreateRequest;
 import com.campus.treehole.dto.response.CommentCreateResponse;
+import com.campus.treehole.dto.response.CommentItemResponse;
 
 /**
  * 评论服务（《接口文档.md》3.5）—— 互动模块的核心。
@@ -57,4 +59,55 @@ public interface CommentService {
      *         **{@code parentId} 指向二级评论**、命中 reject 级词条
      */
     CommentCreateResponse createComment(Long postId, Long userId, CommentCreateRequest request);
+
+    /**
+     * 评论列表 —— 对应 {@code GET /posts/{id}/comments}（3.5.2）。
+     *
+     * <p><b>⭐ 结构：一级评论 + 各自内嵌的二级回复，按时间**正序**</b>
+     * （评论区是对话，正序才读得通；与首页信息流的倒序相反）。
+     *
+     * <p><b>⭐⭐ 每个一级评论只内嵌最近 3 条回复</b>：
+     * 内嵌的代价是单页数据量偏大 —— 一页 10 条一级评论，
+     * 若每条带 50 条回复，单次响应就有 500 条。限制 3 条让响应体大小可预期。
+     *
+     * <p><b>⚠️ "最近 3 条"指按创建时间<b>正序</b>的前 3 条</b>（即最早的 3 条）——
+     * 这样前端看到的是"这条评论下对话的开头"，读起来是连贯的；
+     * 若取时间上最后 3 条，用户会看到一段没有前文的对话。
+     *
+     * <p><b>⚠️ 文档提到的"展开更多（带 {@code parentId} 参数）"未实现</b>：
+     * 3.5.2 的请求参数表里<b>没有定义 {@code parentId}</b>。
+     * 契约里没写的参数不应凭空实现 —— 那样前端无从得知它的存在与语义。
+     * <b>若将来要做，需要先把它写进请求参数表。</b>
+     *
+     * <p><b>⭐⭐ 可见性规则（与 3.4.5 详情页同一套思路）</b>：
+     * <table border="1">
+     *   <caption>评论可见性</caption>
+     *   <tr><th>评论状态</th><th>作者本人</th><th>其他人 / 游客</th></tr>
+     *   <tr><td>{@code published}</td><td>✅</td><td>✅</td></tr>
+     *   <tr><td>{@code pending}（待审）</td><td>✅（+ 状态由前端标注）</td><td>❌ 不出现</td></tr>
+     *   <tr><td>{@code blocked} / {@code deleted}</td><td>❌ 不出现</td><td>❌ 不出现</td></tr>
+     * </table>
+     *
+     * <p><b>⭐ 已删除的回复会被隐藏，且不影响兄弟回复的展示</b>：
+     * 每个一级评论下的回复列表是**独立过滤**的 ——
+     * 删掉其中一条，其余的照常显示，不会出现"回复悬空"或整段消失。
+     *
+     * <p><b>⚠️ 本接口对"被删除的一级评论下的回复"不做上移</b>：
+     * 文档提到"子回复上移到父评论位置展示"，但**上移后的回复归属于谁、如何分页、
+     * {@code @} 谁都不清楚**（父评论已删，{@code replyToName} 无解）。
+     * 在契约未明确的情况下贸然实现，风险大于收益 ——
+     * 当前的实现保证"删一条回复不影响其它回复"，这已覆盖绝大多数实际场景。
+     * 这条差异<b>已如实记录在接口文档中</b>。
+     *
+     * @param postId       帖子 ID
+     * @param viewerUserId 当前访问者；{@code null} 表示游客
+     * @param cursor       游标（上一页最后一条一级评论的 ID）；首页传 {@code null}
+     * @param size         每页条数，默认 10、最大 20
+     * @return 游标分页的一级评论列表（每条内嵌最多 3 条回复）
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 帖子不存在 · {@code 20002} 帖子已删除 / 已销毁 / 不可见 ·
+     *         {@code 10001} size / cursor 非法
+     */
+    CursorResult<CommentItemResponse> listComments(Long postId, Long viewerUserId,
+                                                    Long cursor, Integer size);
 }

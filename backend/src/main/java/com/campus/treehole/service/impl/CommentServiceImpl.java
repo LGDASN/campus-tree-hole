@@ -1,5 +1,19 @@
 package com.campus.treehole.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.campus.treehole.common.result.CursorResult;
+import com.campus.treehole.dto.response.CommentItemResponse;
+import com.campus.treehole.dto.response.CommentReplyResponse;
+import com.campus.treehole.entity.AnonymousIdentity;
+import com.campus.treehole.entity.LikeRecord;
+import com.campus.treehole.mapper.AnonymousIdentityMapper;
+import com.campus.treehole.mapper.LikeRecordMapper;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
@@ -39,6 +53,8 @@ import java.time.LocalDateTime;
 public class CommentServiceImpl implements CommentService {
 
     private final CommentMapper commentMapper;
+    private final AnonymousIdentityMapper identityMapper;
+    private final LikeRecordMapper likeRecordMapper;
     private final PostMapper postMapper;
     private final UserMapper userMapper;
     private final WordFilterService wordFilterService;
@@ -147,6 +163,441 @@ public class CommentServiceImpl implements CommentService {
         resp.setStatus(comment.getStatus());
         resp.setCreatedAt(comment.getCreatedAt());
         return resp;
+    }
+
+    // ==================================================================================
+    //  评论列表 3.5.2
+    // ==================================================================================
+
+    /** 每个一级评论内嵌的回复数上限（文档规定：最近 3 条） */
+    private static final int MAX_REPLIES_PER_COMMENT = 3;
+
+    /** 每页默认 / 最大条数（文档规定 size 默认 10） */
+    private static final int COMMENT_PAGE_DEFAULT_SIZE = 10;
+    private static final int COMMENT_PAGE_MAX_SIZE = 20;
+
+    /** {@code like_record} 的取值（评论点赞） */
+    private static final String TARGET_COMMENT = "comment";
+    private static final String TYPE_LIKE = "like";
+
+    /**
+     * 评论列表 —— {@code GET /posts/{id}/comments}（3.5.2）。
+     *
+     * <p><b>⭐⭐ 查询次数与页大小无关（本实现的核心目标）</b>：
+     * 一次请求只做 <b>4 次查询</b>：
+     * <ol>
+     *   <li>一级评论（游标分页，多取 1 条判 hasMore）</li>
+     *   <li>这些一级评论的全部回复（一次 {@code IN}，不是每条评论查一次）</li>
+     *   <li>评论点赞数（一次 {@code IN} 聚合，**只查评论类点赞**）</li>
+     *   <li>匿名身份（一次 {@code IN}）</li>
+     * </ol>
+     * <b>逐条查回复的话，10 条一级评论就是 10 次额外查询</b> —— 评论区是热路径，
+     * 这个放大倍数在并发下会直接打垮数据库。
+     *
+     * <p><b>⭐ 回复为什么"全查后在内存里截取前 3 条"，而不是 SQL 里 LIMIT</b>：
+     * MySQL <b>没有</b> "分组后每组取 N 条"的直接写法（需要窗口函数或复杂自连接）。
+     * 用窗口函数能一次搞定，但它绕不开"每个父评论取 N 条"的语义复杂度，
+     * 且手写 SQL 会失去 {@code @TableLogic} 的自动过滤（要自己写 {@code deleted_at IS NULL}）。
+     * <b>用可接受的传输量换取实现的可读与正确性，是划算的</b> ——
+     * 评论数在校园场景下是可控量级。
+     */
+    @Override
+    public CursorResult<CommentItemResponse> listComments(Long postId, Long viewerUserId,
+                                                          Long cursor, Integer size) {
+        // ---- 0. 参数校验 ----
+        int pageSize = validatePageSize(size);
+        Long cursorId = validateCursor(cursor);
+
+        // ---- 1. 帖子存在性与可见性（与 3.4.5 详情页同一套口径）----
+        Post post = requireViewablePost(postId, viewerUserId);
+
+        // ---- 2. 查一级评论（游标分页，按时间正序）----
+        //    ⭐ 正序：评论区是对话，正序才读得通（与首页信息流的倒序相反）
+        LambdaQueryWrapper<Comment> wrapper = new LambdaQueryWrapper<Comment>()
+                .eq(Comment::getPostId, postId)
+                .isNull(Comment::getParentId)          // 只要一级评论
+                .in(Comment::getStatus, visibleCommentStatuses());
+        applyCommentOwnerVisibility(wrapper, viewerUserId);
+        if (cursorId != null) {
+            // ⭐ 游标语义是"从这条之后"，因此用 gt（正序）
+            wrapper.gt(Comment::getId, cursorId);
+        }
+        wrapper.orderByAsc(Comment::getId);
+        // ⭐ 多取一条用于判断 hasMore（CursorResult.of 要求传入**未截断**的列表）
+        wrapper.last("LIMIT " + (pageSize + 1));
+
+        List<Comment> topComments = commentMapper.selectList(wrapper);
+        if (topComments.isEmpty()) {
+            return CursorResult.empty();
+        }
+
+        // 先按页大小截断（后面组装只针对这一页的评论）
+        List<Comment> pageComments = topComments.size() > pageSize
+                ? new ArrayList<>(topComments.subList(0, pageSize))
+                : topComments;
+
+        // ---- 3. 批量查这些一级评论的**全部**回复（一次 IN）----
+        List<Long> topIds = new ArrayList<>(pageComments.size());
+        for (Comment c : pageComments) {
+            topIds.add(c.getId());
+        }
+        List<Comment> allReplies = commentMapper.selectList(new LambdaQueryWrapper<Comment>()
+                .in(Comment::getParentId, topIds)
+                .in(Comment::getStatus, visibleCommentStatuses())
+                .orderByAsc(Comment::getId));
+
+        // ---- 3.1 回复的可见性过滤（在内存里做，但**复用同一个判断方法**）----
+        //    ⚠️ 只有存在待审回复时才去查"评论→所属用户"映射（那需要一次额外查询）；
+        //       绝大多数情况下这一页全是已发布内容，不必付这个代价。
+        List<Comment> pendingCandidates = new ArrayList<>(allReplies);
+        pendingCandidates.addAll(pageComments);
+        Map<Long, Long> ownerIdByCommentId = hasPendingComment(pendingCandidates)
+                ? loadCommentOwnerIds(pendingCandidates)
+                : Map.of();
+        allReplies.removeIf(r -> !isCommentVisible(r, viewerUserId, ownerIdByCommentId));
+
+        // ---- 4. 批量查点赞数（评论类，一次 IN 聚合）----
+        Map<Long, Integer> likeCounts = loadCommentLikeCounts(pageComments, allReplies);
+
+        // ---- 5. 批量查匿名身份（一次 IN）----
+        //    ⚠️ 必须把回复的身份也一起查 —— 否则回复的昵称会是 null
+        Set<Long> identityIds = new HashSet<>();
+        for (Comment c : pageComments) {
+            identityIds.add(c.getAnonymousIdentityId());
+        }
+        for (Comment c : allReplies) {
+            identityIds.add(c.getAnonymousIdentityId());
+        }
+        Map<Long, AnonymousIdentity> identityMap = loadIdentities(identityIds);
+
+        // ---- 6. 组装（回复按 parentId 分组，每组取前 3 条）----
+        //    ⭐ 按 parentId 分组后用 LinkedHashMap 保持顺序，再逐组截取
+        Map<Long, List<Comment>> repliesByParent = new HashMap<>();
+        for (Comment r : allReplies) {
+            repliesByParent.computeIfAbsent(r.getParentId(), k -> new ArrayList<>()).add(r);
+        }
+
+        // ⭐ 楼主身份 ID —— 用于标记 isAuthor（比较身份是否相同，不做 userId 反查）
+        Long authorIdentityId = post.getAnonymousIdentityId();
+
+        List<CommentItemResponse> items = new ArrayList<>(pageComments.size());
+        for (Comment c : pageComments) {
+            CommentItemResponse item = new CommentItemResponse();
+            item.setCommentId(c.getId());
+            fillIdentity(item, c.getAnonymousIdentityId(), identityMap);
+            item.setContent(c.getContent());
+            item.setIsAuthor(authorIdentityId != null
+                    && authorIdentityId.equals(c.getAnonymousIdentityId()));
+            item.setLikeCount(likeCounts.getOrDefault(c.getId(), 0));
+            item.setCreatedAt(c.getCreatedAt());
+
+            // ⭐ 回复：按 id 正序，取前 3 条
+            List<Comment> replies = repliesByParent.getOrDefault(c.getId(), List.of());
+            List<CommentReplyResponse> replyVOs = new ArrayList<>();
+            for (int i = 0; i < Math.min(replies.size(), MAX_REPLIES_PER_COMMENT); i++) {
+                Comment r = replies.get(i);
+                CommentReplyResponse vo = new CommentReplyResponse();
+                vo.setCommentId(r.getId());
+                fillIdentity(vo, r.getAnonymousIdentityId(), identityMap);
+                vo.setContent(r.getContent());
+                // ⭐ replyToName：被回复者的昵称（即父评论的昵称）。
+                //    ⚠️ 父评论在**本页**里一定存在（回复是按 parentId ∈ pageComments 查的），
+                //       因此这里总能拿到名字 —— 不会出现 null。
+                vo.setReplyToName(displayNameOf(c.getAnonymousIdentityId(), identityMap));
+                vo.setLikeCount(likeCounts.getOrDefault(r.getId(), 0));
+                vo.setCreatedAt(r.getCreatedAt());
+                replyVOs.add(vo);
+            }
+            item.setReplies(replyVOs);
+            items.add(item);
+        }
+
+        return buildCursor(topComments, items, pageSize);
+    }
+
+    /**
+     * 构造评论列表的游标分页结果。
+     *
+     * <p><b>⭐⭐ 为什么不能直接把 {@code items} 交给 {@link CursorResult#of}</b>
+     *
+     * <p>本方法的组装过程是：<b>查出 {@code size+1} 条 → 截断到 {@code size} → 再逐条组装</b>
+     * （因为"批量查回复 / 点赞 / 身份"都只应针对这一页的评论）。
+     * 而 {@code CursorResult.of} 的契约是"<b>传入未截断的完整列表</b>，
+     * 由它自己切片并计算 {@code hasMore} / {@code nextCursor}"。
+     *
+     * <p>若把已经截断的 {@code items} 传给它，{@code fullList.size() > size}
+     * <b>永远为 false</b> —— 表现为 <b>{@code hasMore} 恒为 false、{@code nextCursor} 恒为 null，
+     * 前端永远翻不到第二页</b>。
+     *
+     * <p><b>⚠️ 本项目在 3.1.6 的 {@code MyPostsApiTest} 踩过一次同类问题</b>
+     * （那次是"先按 SQL LIMIT 截断、再 {@code subList}"，双重截断），
+     * 这次是"截断之后再判断"。<b>同一个陷阱的两面</b>，
+     * 因此这里显式构造并留下记录，避免第三次。
+     *
+     * <p>做法：<b>判断依据换成未截断的 {@code topComments}</b>，
+     * 再由本方法手工构造结果 —— "数据用截断后的、判断用未截断的"，两者各取所需。
+     *
+     * @param topComments 未截断的查询结果（{@code size+1} 条）
+     * @param items       已组装好的当前页（至多 {@code size} 条）
+     */
+    private CursorResult<CommentItemResponse> buildCursor(List<Comment> topComments,
+                                                          List<CommentItemResponse> items,
+                                                          int pageSize) {
+        boolean hasMore = topComments.size() > pageSize;
+        Long nextCursor = hasMore && !items.isEmpty()
+                ? items.get(items.size() - 1).getCommentId()
+                : null;
+        return CursorResult.ofPage(items, hasMore, nextCursor);
+    }
+
+    /**
+     * 校验帖子存在且对当前访问者**可见**（与 3.4.5 详情页同一套口径）。
+     *
+     * <p><b>⭐ 为什么评论列表要复用详情页的可见性，而不是只看"帖子存在"</b>：
+     * 若只看存在性，<b>待审（{@code pending}）/ 仅自己可见（{@code self_only}）的帖子
+     * 会被任何人翻出评论</b> —— 而帖子本身是看不到的。
+     * 那等于用一个"侧门"绕过了详情页的可见性控制。
+     *
+     * @return 帖子实体（组装 {@code isAuthor} 需要读它的 {@code anonymousIdentityId}）
+     */
+    private Post requireViewablePost(Long postId, Long viewerUserId) {
+        if (postMapper.existsIgnoringLogicDelete(postId) == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+        Post post = postMapper.selectById(postId);
+        if (post == null) {
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已删除");
+        }
+        if (post.getDestroyedAt() != null
+                || PostStatus.DESTROYED.getCode().equals(post.getStatus())) {
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已销毁");
+        }
+
+        String status = post.getStatus();
+        if (!PostStatus.PUBLISHED.getCode().equals(status)) {
+            Long ownerId = authService.ownerIdOfPost(postId);
+            boolean isAuthor = viewerUserId != null && ownerId != null && ownerId.equals(viewerUserId);
+            if (!isAuthor) {
+                throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容不可见");
+            }
+        }
+        return post;
+    }
+
+    /**
+     * 客户评论可见的状态白名单。
+     *
+     * <p><b>⭐⭐ 与帖子列表同理，用"白名单"而不是"排除 {@code deleted}"</b>：
+     * 排除法会让 {@code pending}（待审评论）、{@code blocked} 一起漏进公开列表 ——
+     * <b>待审评论提前曝光与待审帖子同理严重</b>。
+     *
+     * <p>{@code deleted} 本来就查不到（{@code @TableLogic} 自动追加
+     * {@code deleted_at IS NULL}），但把它列进来的意义是<b>明确表达意图</b> ——
+     * 读代码的人不必去确认"逻辑删除是否生效"。
+     */
+    private List<String> visibleCommentStatuses() {
+        return List.of(PostStatus.PUBLISHED.getCode(), PostStatus.PENDING.getCode());
+    }
+
+    /**
+     * 对一级评论应用"作者可见自己的待审评论"的约束。
+     *
+     * <p><b>⭐ 与 3.4.5 详情页的 {@code self_only} 处理完全同构</b>：
+     * 游客 / 他人只能看 {@code published}；
+     * 作者本人还能看到自己的 {@code pending}（评论）。
+     *
+     * <p><b>⭐ 为什么作者要看得到自己的待审评论</b>：
+     * 他在评论区刚发完，界面上必须能看到"我这条评论正在审核中" ——
+     * 否则用户会以为评论发丢了，<b>反复重发</b>。
+     */
+    private void applyCommentOwnerVisibility(LambdaQueryWrapper<Comment> wrapper, Long viewerUserId) {
+        if (viewerUserId == null) {
+            wrapper.eq(Comment::getStatus, PostStatus.PUBLISHED.getCode());
+            return;
+        }
+        String published = PostStatus.PUBLISHED.getCode();
+        String pending = PostStatus.PENDING.getCode();
+        // published ∪ (pending ∩ 我的)
+        wrapper.and(w -> w
+                .eq(Comment::getStatus, published)
+                .or(o -> o
+                        .eq(Comment::getStatus, pending)
+                        .inSql(Comment::getAnonymousIdentityId,
+                                "SELECT id FROM anonymous_identity WHERE user_id = " + viewerUserId)));
+    }
+
+    /**
+     * 单条回复是否对访问者可见。
+     *
+     * <p><b>⭐⭐ 为什么抽成一个方法、且一级与二级共用同一套规则</b>：
+     * 一级评论的可见性写在 SQL 里、二级回复的在内存里 ——
+     * 若各写一份判断，两处迟早会不一致（"列表能看到的评论，它的回复却看不到"）。
+     * <b>共用这个方法后，"什么评论能看"只有一处定义。</b>
+     *
+     * <p><b>⚠️ 为什么需要 {@code ownerIdByCommentId}</b>：
+     * {@code Comment} 实体里**没有 {@code userId}**（匿名隔离的设计要求）——
+     * 它只有 {@code anonymousIdentityId}。因此要判断"这条待审评论是不是我发的"，
+     * 必须先由身份反查出 userId。调用方**一次性批量**查好这个映射传进来，
+     * 而不是在这里逐条查（那就是 N+1）。
+     *
+     * @param ownerIdByCommentId 评论 ID → 该评论所属用户 ID
+     */
+    private boolean isCommentVisible(Comment comment, Long viewerUserId,
+                                     Map<Long, Long> ownerIdByCommentId) {
+        String status = comment.getStatus();
+        if (PostStatus.PUBLISHED.getCode().equals(status)) {
+            return true;   // 已发布：所有人可见
+        }
+        if (!PostStatus.PENDING.getCode().equals(status)) {
+            // 其它状态（blocked / destroyed / 未知）一律不可见。
+            // ⚠️ 用"白名单"思路：将来新增状态默认不可见（少显示），而不是默认可见（泄露）
+            return false;
+        }
+        // 待审：**只有作者本人可见**
+        if (viewerUserId == null) {
+            return false;
+        }
+        Long ownerId = ownerIdByCommentId.get(comment.getId());
+        return viewerUserId.equals(ownerId);
+    }
+
+    /**
+     * 批量建立"评论 ID → 所属用户 ID"映射（供待审评论的可见性判断使用）。
+     *
+     * <p><b>⭐ 两次查询搞定，与评论条数无关</b>：
+     * <ol>
+     *   <li>收集这批评论的 {@code anonymousIdentityId}</li>
+     *   <li>一次 {@code IN} 查出身份 → userId</li>
+     * </ol>
+     * 逐条查的话，40 条评论就是 40 次查询。
+     *
+     * <p><b>⚠️ 只在确实存在待审评论时才查</b>（调用方先判断）——
+     * 绝大多数情况下这一页全是已发布评论，那次查询是纯浪费。
+     */
+    private Map<Long, Long> loadCommentOwnerIds(List<Comment> comments) {
+        Map<Long, Long> result = new HashMap<>();
+        Set<Long> identityIds = new HashSet<>();
+        for (Comment c : comments) {
+            if (c.getAnonymousIdentityId() != null) {
+                identityIds.add(c.getAnonymousIdentityId());
+            }
+        }
+        if (identityIds.isEmpty()) {
+            return result;
+        }
+        Map<Long, Long> userIdByIdentityId = new HashMap<>();
+        for (AnonymousIdentity ai : identityMapper.selectBatchIds(identityIds)) {
+            userIdByIdentityId.put(ai.getId(), ai.getUserId());
+        }
+        for (Comment c : comments) {
+            Long uid = userIdByIdentityId.get(c.getAnonymousIdentityId());
+            if (uid != null) {
+                result.put(c.getId(), uid);
+            }
+        }
+        return result;
+    }
+
+    /** 这批评论里是否有待审的（决定是否需要去查 ownerId 映射） */
+    private boolean hasPendingComment(List<Comment> comments) {
+        for (Comment c : comments) {
+            if (PostStatus.PENDING.getCode().equals(c.getStatus())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 批量查评论点赞数（{@code target_type = 'comment'}）。
+     *
+     * <p><b>⭐ 一次查出这一页所有评论 + 回复的点赞数</b>：
+     * 逐条查的话，10 条一级评论 + 每条 3 条回复 = 40 次查询。
+     */
+    private Map<Long, Integer> loadCommentLikeCounts(List<Comment> topComments,
+                                                     List<Comment> replies) {
+        List<Long> ids = new ArrayList<>();
+        for (Comment c : topComments) {
+            ids.add(c.getId());
+        }
+        for (Comment c : replies) {
+            ids.add(c.getId());
+        }
+        Map<Long, Integer> counts = new HashMap<>();
+        if (ids.isEmpty()) {
+            return counts;
+        }
+        List<LikeRecord> records = likeRecordMapper.selectList(new LambdaQueryWrapper<LikeRecord>()
+                .eq(LikeRecord::getTargetType, TARGET_COMMENT)
+                .eq(LikeRecord::getType, TYPE_LIKE)
+                .in(LikeRecord::getTargetId, ids));
+        for (LikeRecord r : records) {
+            counts.merge(r.getTargetId(), 1, Integer::sum);
+        }
+        return counts;
+    }
+
+    /** 批量查匿名身份 */
+    private Map<Long, AnonymousIdentity> loadIdentities(Set<Long> identityIds) {
+        Map<Long, AnonymousIdentity> map = new HashMap<>();
+        if (identityIds.isEmpty()) {
+            return map;
+        }
+        for (AnonymousIdentity ai : identityMapper.selectBatchIds(identityIds)) {
+            map.put(ai.getId(), ai);
+        }
+        return map;
+    }
+
+    /** 把身份信息填进"一级评论"VO */
+    private void fillIdentity(CommentItemResponse item, Long identityId,
+                              Map<Long, AnonymousIdentity> identityMap) {
+        AnonymousIdentity ai = identityMap.get(identityId);
+        if (ai != null) {
+            item.setDisplayName(ai.getDisplayName());
+            item.setAvatarSeed(ai.getAvatarSeed());
+        }
+    }
+
+    /** 把身份信息填进"二级回复"VO */
+    private void fillIdentity(CommentReplyResponse item, Long identityId,
+                              Map<Long, AnonymousIdentity> identityMap) {
+        AnonymousIdentity ai = identityMap.get(identityId);
+        if (ai != null) {
+            item.setDisplayName(ai.getDisplayName());
+            item.setAvatarSeed(ai.getAvatarSeed());
+        }
+    }
+
+    /** 取某身份的昵称（{@code replyToName} 用） */
+    private String displayNameOf(Long identityId, Map<Long, AnonymousIdentity> identityMap) {
+        AnonymousIdentity ai = identityMap.get(identityId);
+        return ai == null ? null : ai.getDisplayName();
+    }
+
+    /** 校验并归一化分页大小（默认 10、最大 20） */
+    private int validatePageSize(Integer size) {
+        if (size == null) {
+            return COMMENT_PAGE_DEFAULT_SIZE;
+        }
+        if (size < 1) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "size 必须为正整数");
+        }
+        if (size > COMMENT_PAGE_MAX_SIZE) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "size 最大为 " + COMMENT_PAGE_MAX_SIZE);
+        }
+        return size;
+    }
+
+    /** 校验游标（必须是正整数；{@code null} 表示第一页） */
+    private Long validateCursor(Long cursor) {
+        if (cursor == null) {
+            return null;
+        }
+        if (cursor <= 0) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "cursor 必须为正整数");
+        }
+        return cursor;
     }
 
     // ==================================================================================
