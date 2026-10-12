@@ -1,7 +1,9 @@
 package com.campus.treehole.service;
 
+import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.PostCreateRequest;
 import com.campus.treehole.dto.request.PostUpdateRequest;
+import com.campus.treehole.dto.response.FeedItemResponse;
 import com.campus.treehole.dto.response.PostCreateResponse;
 import com.campus.treehole.dto.response.PostUpdateResponse;
 
@@ -151,4 +153,40 @@ public interface PostService {
      *         {@code 20002} 帖子已删除 / 已销毁
      */
     void deletePost(Long postId);
+
+    /**
+     * 首页信息流 —— 对应 {@code GET /posts}（3.4.4）。
+     *
+     * <p><b>⭐⭐ 四层过滤链，顺序不可颠倒（BR-022）</b>
+     * <pre>
+     *   ① 校园围墙（school = ?）        ← 最先做，把数据范围从"全平台"缩到"本校"
+     *   ② 已屏蔽用户（黑名单）
+     *   ③ 限流内容（不进列表）
+     *   ④ 已销毁内容
+     * </pre>
+     * <b>把围墙放第一位是性能考虑</b>：先把数据量缩到本校，后续过滤代价才小。
+     * 若把已销毁过滤放前面，等于在全表上先扫一遍。
+     *
+     * <p><b>⭐ 为什么用游标分页而不是 {@code OFFSET}</b>：
+     * 树洞是"持续有新内容插入"的信息流。{@code LIMIT 20 OFFSET 100} 在第 1 页之后
+     * 每翻一页都要扫描并丢弃前面所有行；而且<b>翻页期间插入新帖会导致内容重复或漏掉</b>
+     * （经典的分页漂移）。游标用"上一页最后一条的 ID"定位，
+     * <b>既走主键索引又不受插入影响</b>。
+     *
+     * <p><b>⭐⭐ {@code liked} / {@code favorited} 必须批量查</b>：
+     * 10 条帖子若逐条查点赞状态就是 10 次额外查询（N+1）。
+     * 实现上一次性 {@code WHERE user_id = ? AND target_id IN (...)}。
+     *
+     * @param viewerUserId 当前登录用户 ID；<b>{@code null} 表示未登录</b>
+     *                     （此时 {@code liked/favorited} 恒为 false，且 {@code school} 必传）
+     * @param school       学校（围墙）；未登录时必传，登录时可空（取用户所属学校）
+     * @param emotionTag   情绪标签筛选；空表示不筛选
+     * @param cursor       游标（上一页最后一条的帖子 ID）；首页传 {@code null}
+     * @param size         每页条数，默认 10、最大 20
+     * @return 游标分页结果
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10001} size 超 20 / cursor 非正 / 未登录且未传 school
+     */
+    CursorResult<FeedItemResponse> getFeed(Long viewerUserId, String school, String emotionTag,
+                                           Long cursor, Integer size);
 }

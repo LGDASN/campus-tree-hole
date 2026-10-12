@@ -1,5 +1,10 @@
 package com.campus.treehole.controller;
 
+import com.campus.treehole.common.result.CursorResult;
+import com.campus.treehole.dto.response.FeedItemResponse;
+import com.campus.treehole.security.UserContext;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.campus.treehole.common.result.Result;
 import com.campus.treehole.dto.request.PostCreateRequest;
 import com.campus.treehole.dto.response.PostCreateResponse;
@@ -37,6 +42,68 @@ import org.springframework.web.bind.annotation.RestController;
 public class PostController {
 
     private final PostService postService;
+
+    /**
+     * 首页信息流 —— {@code GET /posts}（3.4.4）。
+     *
+     * <p><b>⭐ 公开接口（无 {@code @RequireLogin}），但登录后能看到更多</b>：
+     * <ul>
+     *   <li><b>游客</b>：只能看 {@code published}；{@code liked}/{@code favorited} 恒为 false；
+     *       <b>必须显式传 {@code school}</b>（游客没有账号，无从推断学校）</li>
+     *   <li><b>登录用户</b>：{@code school} 取自<b>账号</b>（传了别的也按账号为准）；
+     *       能看到自己的 {@code self_only}（仅自己可见）帖子；
+     *       {@code liked}/{@code favorited} 反映真实状态</li>
+     * </ul>
+     * 这个差异能做到，是因为 {@code JwtAuthFilter} 对<b>所有</b>请求都尝试解析 token
+     * 并写入 {@code UserContext}（解析失败只视为未登录、不拦截），而拦截器只负责
+     * "能不能访问"。<b>过滤器管"你是谁"，拦截器管"你能不能"。</b>
+     */
+    @Operation(summary = "首页信息流",
+            description = """
+                    首页树洞列表，按发布时间倒序，支持情绪标签筛选。
+                    自动应用"校园围墙 + 屏蔽 + 限流 + 已销毁"四层过滤（BR-022）。
+
+                    **⭐ 公开接口，但登录后能看到更多**：
+
+                    | | 游客 | 登录用户 |
+                    |---|---|---|
+                    | `school` | **必传**（无账号可推断） | 取**账号**所属学校（传了别的也按账号为准） |
+                    | 可见状态 | 仅 `published` | `published` + **自己的** `self_only` |
+                    | `liked` / `favorited` | 恒 `false` | 真实状态 |
+
+                    **⭐⭐ 四层过滤链（顺序不可颠倒）**：
+
+                    | 层 | 含义 | 落点 |
+                    |---|---|---|
+                    | ① | 校园围墙 `school = ?` | **SQL 第一个条件**（先把范围缩到本校，后续过滤才便宜） |
+                    | ② | 已屏蔽用户 | ⚠️ 当前**无屏蔽表**，实现里已预留落点 |
+                    | ③ | 限流内容 | **状态白名单**（不是"排除 limited" —— 排除法会让 `pending` 待审内容漏进公开列表） |
+                    | ④ | 已销毁内容 | `destroyed_at IS NULL` |
+
+                    **⭐ 游标分页**：用"上一页最后一条的 ID"定位，而不是 `OFFSET`。
+                    树洞是持续有新内容插入的信息流，`OFFSET` 在翻页期间插入新帖会导致
+                    **内容重复或漏掉**（分页漂移）。游标既走主键索引又不受插入影响。
+
+                    **⭐ `liked` / `favorited` 批量查**：一次性
+                    `WHERE user_id = ? AND target_id IN (...)`，
+                    **不是**对每条帖子各查一次（那 20 条帖子就是 80 次额外查询）。
+
+                    **⚠️ `ipRegion` 只到省级**，绝不返回完整 IP。
+
+                    **错误码**：`10001`（`size` 超 20 / 非正、`cursor` 非正、**未登录且未传 `school`**）。
+                    """)
+    @GetMapping
+    public Result<CursorResult<FeedItemResponse>> getFeed(
+            @RequestParam(required = false) String emotionTag,
+            @RequestParam(required = false) String school,
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(required = false) Integer size) {
+        // ⭐ 用 getUserIdOrNull 而不是 requireUserId：本接口允许游客访问。
+        //    JwtAuthFilter 已对所有请求尝试解析 token，因此登录时这里拿到真实 userId，
+        //    未登录 / token 失效时为 null。
+        Long viewerUserId = UserContext.getUserIdOrNull();
+        return Result.success(postService.getFeed(viewerUserId, school, emotionTag, cursor, size));
+    }
 
     /**
      * 发布树洞 —— {@code POST /posts}（3.4.1）。

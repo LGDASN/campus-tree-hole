@@ -6,13 +6,16 @@ import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
 import com.campus.treehole.common.redis.CacheKeys;
 import com.campus.treehole.common.redis.CacheUtil;
+import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.PostCreateRequest;
 import com.campus.treehole.dto.request.PostUpdateRequest;
+import com.campus.treehole.dto.response.FeedItemResponse;
 import com.campus.treehole.dto.response.PostCreateResponse;
 import com.campus.treehole.dto.response.PostUpdateResponse;
 import com.campus.treehole.dto.response.WordCheckResult;
 import com.campus.treehole.entity.AnonymousIdentity;
 import com.campus.treehole.entity.AuditTask;
+import com.campus.treehole.entity.LikeRecord;
 import com.campus.treehole.entity.Post;
 import com.campus.treehole.entity.PostImage;
 import com.campus.treehole.entity.UploadRecord;
@@ -25,6 +28,7 @@ import com.campus.treehole.enums.UserStatus;
 import com.campus.treehole.mapper.AnonymousIdentityMapper;
 import com.campus.treehole.mapper.AuditTaskMapper;
 import com.campus.treehole.mapper.CommentMapper;
+import com.campus.treehole.mapper.LikeRecordMapper;
 import com.campus.treehole.mapper.PostImageMapper;
 import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.mapper.UploadRecordMapper;
@@ -44,6 +48,7 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -65,6 +70,7 @@ public class PostServiceImpl implements PostService {
     private final AuditTaskMapper auditTaskMapper;
     private final UploadRecordMapper uploadRecordMapper;
     private final AnonymousIdentityMapper anonymousIdentityMapper;
+    private final LikeRecordMapper likeRecordMapper;
     private final UserMapper userMapper;
     private final WordFilterService wordFilterService;
     private final AuthService authService;
@@ -538,6 +544,360 @@ public class PostServiceImpl implements PostService {
 
         log.debug("已释放帖子图片：postId={}, 共 {} 张（磁盘文件由孤儿清理任务回收）",
                 postId, urls.size());
+    }
+
+    // ==================================================================================
+    //  首页信息流 3.4.4
+    // ==================================================================================
+
+    /** 每页默认 / 最大条数（文档规定 size 默认 10、最大 20） */
+    private static final int FEED_DEFAULT_SIZE = 10;
+    private static final int FEED_MAX_SIZE = 20;
+
+    /** {@code like_record.type} / {@code target_type} 的取值 */
+    private static final String TYPE_LIKE = "like";
+    private static final String TYPE_FAVORITE = "favorite";
+    private static final String TARGET_POST = "post";
+
+    /**
+     * 首页信息流 —— {@code GET /posts}（3.4.4）。
+     *
+     * <p><b>⭐⭐ 四层过滤链在实现中的落点</b>：
+     * <table border="1">
+     *   <caption>四层过滤链</caption>
+     *   <tr><th>层</th><th>含义</th><th>落点</th></tr>
+     *   <tr><td>①</td><td>校园围墙</td><td>{@code eq(school)} —— <b>SQL 的第一个条件</b></td></tr>
+     *   <tr><td>②</td><td>已屏蔽用户</td><td>目前无屏蔽表，见 {@link #applyBlockedUserFilter}</td></tr>
+     *   <tr><td>③</td><td>限流内容</td><td>状态<b>白名单</b>（见 {@link #visibleStatuses}）</td></tr>
+     *   <tr><td>④</td><td>已销毁内容</td><td>{@code destroyedAt IS NULL}</td></tr>
+     * </table>
+     *
+     * <p><b>⭐ 为什么用游标分页而不是 {@code OFFSET}</b>：
+     * 树洞是"持续有新内容插入"的信息流。{@code LIMIT 20 OFFSET 100} 在第 1 页之后
+     * 每翻一页都要扫描并丢弃前面所有行；而且<b>翻页期间插入新帖会导致内容重复或漏掉</b>。
+     * 游标用"上一页最后一条的 ID"定位，<b>既走主键索引又不受插入影响</b>。
+     */
+    @Override
+    public CursorResult<FeedItemResponse> getFeed(Long viewerUserId, String school,
+                                                  String emotionTag, Long cursor, Integer size) {
+        // ---- 0. 参数校验 ----
+        int pageSize = validateFeedSize(size);
+        Long cursorId = validateFeedCursor(cursor);
+        String wall = resolveSchoolWall(viewerUserId, school);
+        String tag = normalizeFeedEmotionTag(emotionTag);
+
+        // ---- ① 校园围墙 + ③ 状态白名单 + ④ 未销毁 ----
+        LambdaQueryWrapper<Post> wrapper = new LambdaQueryWrapper<Post>()
+                // ① 校园围墙 —— 必须第一个条件（BR-022）
+                .eq(Post::getSchool, wall)
+                // ③ 状态白名单（见 visibleStatuses 的说明：白名单而非排除法）
+                .in(Post::getStatus, visibleStatuses())
+                // ④ 未销毁
+                .isNull(Post::getDestroyedAt);
+
+        // ② 已屏蔽用户（黑名单）—— 当前无屏蔽表，此处预留
+        applyBlockedUserFilter(wrapper, viewerUserId);
+
+        // 情绪标签筛选（仅当传入合法标签时）
+        if (tag != null) {
+            wrapper.eq(Post::getEmotionTag, tag);
+        }
+
+        // ⭐ self_only 的可见性必须写进同一个 WHERE（不能拆成两个查询，否则分页错乱）
+        applySelfOnlyVisibility(wrapper, viewerUserId);
+
+        // ⭐ 游标分页：用"ID 小于上一页最后一条"定位，而不是 OFFSET
+        if (cursorId != null) {
+            wrapper.lt(Post::getId, cursorId);
+        }
+        wrapper.orderByDesc(Post::getId);
+
+        // ⭐ 多取一条用于判断 hasMore（CursorResult.of 要求传入**未截断**的完整列表）
+        wrapper.last("LIMIT " + (pageSize + 1));
+
+        List<Post> posts = postMapper.selectList(wrapper);
+        if (posts.isEmpty()) {
+            return CursorResult.empty();
+        }
+
+        // ---- 组装卡片（全部批量查询，见 assembleFeedItems）----
+        List<FeedItemResponse> items = assembleFeedItems(posts, viewerUserId);
+
+        // ⭐ 把**未截断**的列表交给 CursorResult.of，由它切片并计算 hasMore / nextCursor
+        return CursorResult.of(items, pageSize, FeedItemResponse::getPostId);
+    }
+
+    /**
+     * 组装信息流卡片 —— <b>本方法的核心目标是"零 N+1"</b>。
+     *
+     * <p><b>⭐⭐ 为什么必须批量查（而不是循环里逐条查）</b>：
+     * 一页最多 20 条帖子。若逐条查关联数据：
+     * <pre>
+     *   20 条 × (1 次昵称 + 1 次图片 + 1 次点赞 + 1 次收藏) = 80 次额外查询
+     * </pre>
+     * 首页是<b>全站最热</b>的接口，这个放大倍数在并发下会直接打垮数据库。
+     *
+     * <p>本方法的查询次数（<b>与页大小无关</b>）：
+     * <ol>
+     *   <li>身份：1 次（{@code IN (identityIds)}）</li>
+     *   <li>图片：1 次（{@code IN (postIds)}）</li>
+     *   <li>点赞 + 收藏：<b>1 次</b>（同一张表，靠 {@code type} 区分 → 合并查询）</li>
+     * </ol>
+     * <b>合计 3 次</b>（加上主查询共 4 次）。
+     *
+     * <p><b>⭐ 点赞与收藏为什么能合并成一次查询</b>：它们同在
+     * {@code like_record} 表，只靠 {@code type} 区分。一次查回两种类型再在内存里
+     * 分成两个集合，比为每种类型各查一次少一次往返。
+     */
+    private List<FeedItemResponse> assembleFeedItems(List<Post> posts, Long viewerUserId) {
+        // ---- 1. 批量取匿名身份（昵称 + 头像种子）----
+        Set<Long> identityIds = new HashSet<>();
+        for (Post p : posts) {
+            if (p.getAnonymousIdentityId() != null) {
+                identityIds.add(p.getAnonymousIdentityId());
+            }
+        }
+        Map<Long, AnonymousIdentity> identityMap = new HashMap<>();
+        if (!identityIds.isEmpty()) {
+            for (AnonymousIdentity ai : anonymousIdentityMapper.selectBatchIds(identityIds)) {
+                identityMap.put(ai.getId(), ai);
+            }
+        }
+
+        // ---- 2. 批量取图片 ----
+        List<Long> postIds = new ArrayList<>(posts.size());
+        for (Post p : posts) {
+            postIds.add(p.getId());
+        }
+        Map<Long, List<String>> imageMap = new HashMap<>();
+        if (!postIds.isEmpty()) {
+            List<PostImage> images = postImageMapper.selectList(
+                    new LambdaQueryWrapper<PostImage>()
+                            .in(PostImage::getPostId, postIds)
+                            .orderByAsc(PostImage::getSortOrder));
+            for (PostImage img : images) {
+                imageMap.computeIfAbsent(img.getPostId(), k -> new ArrayList<>()).add(img.getUrl());
+            }
+        }
+
+        // ---- 3. 批量取"我点赞/收藏了哪些"（未登录时跳过）----
+        Set<Long> likedIds = new HashSet<>();
+        Set<Long> favoritedIds = new HashSet<>();
+        if (viewerUserId != null && !postIds.isEmpty()) {
+            List<LikeRecord> records = likeRecordMapper.selectList(
+                    new LambdaQueryWrapper<LikeRecord>()
+                            .eq(LikeRecord::getUserId, viewerUserId)
+                            .eq(LikeRecord::getTargetType, TARGET_POST)
+                            .in(LikeRecord::getTargetId, postIds)
+                            // ⭐ 一次查回 like 与 favorite 两种类型（少一次往返）
+                            .in(LikeRecord::getType, List.of(TYPE_LIKE, TYPE_FAVORITE)));
+            for (LikeRecord r : records) {
+                if (TYPE_LIKE.equals(r.getType())) {
+                    likedIds.add(r.getTargetId());
+                } else if (TYPE_FAVORITE.equals(r.getType())) {
+                    favoritedIds.add(r.getTargetId());
+                }
+            }
+        }
+
+        // ---- 4. 组装 ----
+        List<FeedItemResponse> items = new ArrayList<>(posts.size());
+        for (Post p : posts) {
+            FeedItemResponse item = new FeedItemResponse();
+            item.setPostId(p.getId());
+
+            AnonymousIdentity ai = identityMap.get(p.getAnonymousIdentityId());
+            if (ai != null) {
+                item.setDisplayName(ai.getDisplayName());
+                item.setAvatarSeed(ai.getAvatarSeed());
+            }
+            item.setContent(p.getContent());
+            item.setImages(imageMap.getOrDefault(p.getId(), List.of()));
+            item.setEmotionTag(p.getEmotionTag());
+            item.setIpRegion(p.getIpRegion());
+            item.setLikeCount(p.getLikeCount());
+            item.setCommentCount(p.getCommentCount());
+            item.setFavoriteCount(p.getFavoriteCount());
+            // ⭐ 未登录时恒为 false（没有"我"的概念）
+            item.setLiked(likedIds.contains(p.getId()));
+            item.setFavorited(favoritedIds.contains(p.getId()));
+            item.setDestroyAt(p.getDestroyAt());
+            item.setCreatedAt(p.getCreatedAt());
+            items.add(item);
+        }
+        return items;
+    }
+
+    /**
+     * 信息流可见的状态白名单。
+     *
+     * <p><b>⭐⭐ 刻意用"白名单"而不是"排除 {@code limited}"</b>：
+     * <ul>
+     *   <li><b>排除法会漏</b>：{@code status != 'limited'} 只挡住 limited，
+     *       却会让 {@code draft}（草稿）、{@code pending}（待审）、{@code blocked}（已屏蔽）
+     *       <b>全部进入公开列表</b> —— 待审内容提前曝光是最严重的治理事故</li>
+     *   <li><b>白名单安全</b>：只有明确列出的状态才可见。将来新增状态
+     *       （如 {@code archived}）默认<b>不可见</b>，失败方向是"少显示"而不是"泄露"</li>
+     * </ul>
+     *
+     * <p><b>⚠️ {@code self_only} 在名单内但另有可见性约束</b>，
+     * 由 {@link #applySelfOnlyVisibility} 追加条件 ——
+     * 白名单只回答"这个状态是否**可能**出现在列表里"。
+     */
+    private List<String> visibleStatuses() {
+        return List.of(PostStatus.PUBLISHED.getCode(), PostStatus.SELF_ONLY.getCode());
+    }
+
+    /**
+     * ② 已屏蔽用户过滤（四层过滤链第二层）。
+     *
+     * <p><b>⭐ 当前是空实现，这是刻意的</b>：
+     * 《数据库设计.md》的 15 张表里<b>没有"用户屏蔽关系"表</b>，
+     * 《需求规约书.md》也没有"屏蔽某用户"这条功能。
+     * 《开发流程文档.md》的四层过滤链表里却写了这一层。
+     *
+     * <p>因此本方法的定位是：<b>把"这一层该在哪"固定下来</b> ——
+     * 等真有屏蔽功能时只改这一个方法，而不是回头翻整个信息流查询。
+     *
+     * <p><b>⚠️ 若将来要做这个功能，需要先补一张表</b>
+     * （如 {@code user_block(blocker_id, blocked_id)}），而不是硬塞进现有表 ——
+     * 这与 {@code upload_record} 的处理方式一致。
+     *
+     * <p>保留参数是为了让"这一层需要知道<b>谁在看</b>"这件事显式可见 ——
+     * 屏蔽是<b>单向且相对于观察者</b>的（A 屏蔽 B 只影响 A 的列表）。
+     */
+    private void applyBlockedUserFilter(LambdaQueryWrapper<Post> wrapper, Long viewerUserId) {
+        // 当前无屏蔽表 → 不做任何过滤。
+        // 有屏蔽数据后在此追加：
+        //   List<Long> blockedIdentityIds = ...;              // 被我屏蔽的那些身份
+        //   if (!blockedIdentityIds.isEmpty()) {
+        //       wrapper.notIn(Post::getAnonymousIdentityId, blockedIdentityIds);
+        //   }
+        // ⚠️ 屏蔽要按"匿名身份"过滤而不是按 user_id —— 内容表里根本没有 user_id
+        //    （匿名隔离），这也是这一层应当放在 SQL 而不是内存里的原因：
+        //    它能直接命中 anonymous_identity_id 索引。
+    }
+
+    /**
+     * {@code self_only}（仅自己可见）的可见性约束。
+     *
+     * <p><b>⭐⭐ 为什么必须写进 SQL 的同一个 WHERE，而不是"查两次再合并"</b>：
+     * 若拆成"查 published" + "查自己的 self_only"两次查询再合并：
+     * <ol>
+     *   <li><b>分页会错乱</b>：两段结果各自 {@code LIMIT}，合并后不是全局有序的，
+     *       游标也失去意义（下一页从哪条继续？）</li>
+     *   <li><b>hasMore 与 nextCursor 都会算错</b>：它们都基于"一整段有序列表"</li>
+     * </ol>
+     * 用一个 {@code OR} 条件让数据库在<b>同一个有序结果集</b>上分页，这些问题都不存在。
+     *
+     * <p><b>⭐ 未登录时为什么直接排除 {@code self_only}</b>：
+     * "仅自己可见"没有"自己"就不成立。若不排除，游客会看到别人的私密内容 ——
+     * 这是最严重的一类泄露。
+     *
+     * <p><b>⭐ 已登录时如何表达"属于我"</b>：内容表没有 {@code user_id}（匿名隔离），
+     * 只能通过身份反查。用<b>子查询</b>而不是"先查身份再拼 IN 列表"：
+     * 身份数量与用户发帖数同阶，拼进 SQL 会很长；而子查询能命中 {@code idx_user} 索引。
+     *
+     * <p><b>⚠️ 这个子查询只用于"过滤掉不可见内容"，不返回任何用户信息</b> ——
+     * 它不构成《项目结构文档.md》第四章第 5 条说的"身份反查入口"
+     * （那条管的是"把内容反查成作者"）。这里的查询方向是反的：
+     * 从"我"出发找"我的内容"，结果里没有任何作者信息。
+     */
+    private void applySelfOnlyVisibility(LambdaQueryWrapper<Post> wrapper, Long viewerUserId) {
+        if (viewerUserId == null) {
+            // 未登录：只见 published（排除 self_only）
+            wrapper.eq(Post::getStatus, PostStatus.PUBLISHED.getCode());
+            return;
+        }
+        String selfOnly = PostStatus.SELF_ONLY.getCode();
+        String published = PostStatus.PUBLISHED.getCode();
+        // published ∪ (self_only ∩ 我的)
+        wrapper.and(w -> w
+                .eq(Post::getStatus, published)
+                .or(o -> o
+                        .eq(Post::getStatus, selfOnly)
+                        .inSql(Post::getAnonymousIdentityId,
+                                "SELECT id FROM anonymous_identity WHERE user_id = " + viewerUserId)));
+    }
+
+    /**
+     * 解析校园围墙（四层过滤链第一层）。
+     *
+     * <p><b>⭐ 登录用户的学校取自**账号**而不是请求参数</b>：
+     * 否则用户可以传任意学校，把内容墙当成"全平台浏览"来用 ——
+     * 校园围墙是<b>权限模型的一部分</b>，不是普通筛选条件。
+     *
+     * <p><b>⚠️ 未登录时必须显式传 {@code school}</b>：
+     * 游客没有账号，无从推断学校。要求显式传参是<b>有意的摩擦</b> ——
+     * 它让"跨校浏览"成为一次自觉的选择，而不是默认行为。
+     *
+     * <p><b>⚠️ 已登录时若传了与账号不同的 school，以账号为准并记 warn</b>：
+     * 静默忽略会让前端以为筛选生效了（"我明明传了另一个学校，怎么还是本校内容"）。
+     */
+    private String resolveSchoolWall(Long viewerUserId, String school) {
+        if (viewerUserId != null) {
+            User user = userMapper.selectById(viewerUserId);
+            if (user == null) {
+                // 账号在别处被注销的边界情形：退回要求显式传 school，
+                // 而不是放宽围墙（宁可不返回内容，也不能突破围墙）
+                if (school == null || school.isBlank()) {
+                    throw new BizException(ErrorCode.PARAM_ERROR, "账号状态异常，请重新登录");
+                }
+                return school.trim();
+            }
+            if (school != null && !school.isBlank() && !school.trim().equals(user.getSchool())) {
+                log.warn("⭐ 信息流请求的 school 与账号所属学校不一致，已按账号为准："
+                                + "userId={}, 请求={}, 账号={}",
+                        viewerUserId, school.trim(), user.getSchool());
+            }
+            return user.getSchool();
+        }
+
+        if (school == null || school.isBlank()) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "未登录时需指定学校");
+        }
+        return school.trim();
+    }
+
+    /** 校验并归一化分页大小（默认 10、最大 20） */
+    private int validateFeedSize(Integer size) {
+        if (size == null) {
+            return FEED_DEFAULT_SIZE;
+        }
+        if (size < 1) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "size 必须为正整数");
+        }
+        if (size > FEED_MAX_SIZE) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "size 最大为 " + FEED_MAX_SIZE);
+        }
+        return size;
+    }
+
+    /** 校验游标（必须是正整数；{@code null} 表示首页） */
+    private Long validateFeedCursor(Long cursor) {
+        if (cursor == null) {
+            return null;
+        }
+        if (cursor <= 0) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "cursor 必须为正整数");
+        }
+        return cursor;
+    }
+
+    /**
+     * 归一化情绪标签筛选值。
+     *
+     * <p><b>⭐ 非法标签返回 {@code null}（= 不筛选）而不是报错</b>：
+     * 与发帖时"非法 emotionTag 回落为 none"一致 ——
+     * 筛选条件是<b>可选的浏览偏好</b>，为一个拼错的标签让整个首页报错，
+     * 代价（用户打不开首页）远大于收益。
+     */
+    private String normalizeFeedEmotionTag(String emotionTag) {
+        if (emotionTag == null || emotionTag.isBlank()) {
+            return null;
+        }
+        EmotionTag e = EmotionTag.fromCode(emotionTag.trim());
+        return e == null ? null : e.getCode();
     }
 
     // ==================================================================================
