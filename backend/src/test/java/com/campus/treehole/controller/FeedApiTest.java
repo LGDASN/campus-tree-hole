@@ -94,6 +94,13 @@ class FeedApiTest {
     @BeforeEach
     @AfterEach
     void cleanUp() {
+        // ⭐⭐ 防御性保证：本类依赖"隔离学校处于启用状态"才能注册测试账号。
+        //     而 SchoolAdminApiTest 会**停用其它学校**来测试
+        //     "不允许停用最后一所学校"的规则 —— 它现在会恢复所有学校，
+        //     但这里再加一道保险：**测试不应依赖别的测试类的清理是否正确**。
+        //     实测教训：学校被停用后，本类所有用例都因"暂不支持该学校"失败，
+        //     而失败原因与本类逻辑毫无关系（典型的测试间隐式耦合）。
+        jdbcTemplate.update("UPDATE school SET enabled = 1 WHERE name = ?", SCHOOL);
         // 1. 删隔离学校下的全部帖子（连带其评论/图片/审核任务）
         List<Long> postIds = jdbcTemplate.queryForList(
                 "SELECT id FROM post WHERE school = ?", Long.class, SCHOOL);

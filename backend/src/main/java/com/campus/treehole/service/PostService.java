@@ -5,6 +5,7 @@ import com.campus.treehole.dto.request.PostCreateRequest;
 import com.campus.treehole.dto.request.PostUpdateRequest;
 import com.campus.treehole.dto.response.FeedItemResponse;
 import com.campus.treehole.dto.response.PostCreateResponse;
+import com.campus.treehole.dto.response.PostDetailResponse;
 import com.campus.treehole.dto.response.PostUpdateResponse;
 
 /**
@@ -189,4 +190,42 @@ public interface PostService {
      */
     CursorResult<FeedItemResponse> getFeed(Long viewerUserId, String school, String emotionTag,
                                            Long cursor, Integer size);
+
+    /**
+     * 帖子详情 —— 对应 {@code GET /posts/{id}}（3.4.5）。
+     *
+     * <p><b>⭐⭐ 已销毁返回 {@code 20002} 而不是 {@code 10004}（BR-062）</b>：
+     * 这是刻意的。404 会让用户以为"链接坏了 / 被删了"，
+     * 而"内容已销毁"是产品的<b>预期行为</b>（用户自己设的 TTL）。
+     * <b>给出正确的语义，用户才不会觉得平台在偷偷删东西。</b>
+     *
+     * <p><b>⭐ 可见性规则（本方法最需要小心的一处）</b>：
+     * <table border="1">
+     *   <caption>详情页可见性</caption>
+     *   <tr><th>帖子状态</th><th>作者本人</th><th>其他人 / 游客</th></tr>
+     *   <tr><td>{@code published}</td><td>✅ 可见</td><td>✅ 可见</td></tr>
+     *   <tr><td>{@code self_only}</td><td>✅ 可见</td><td>❌ {@code 20002}</td></tr>
+     *   <tr><td>{@code pending}（待审）</td><td>✅ 可见（+ 状态提示）</td><td>❌ {@code 20002}</td></tr>
+     *   <tr><td>{@code blocked}（已屏蔽）</td><td>✅ 可见（+ 状态提示）</td><td>❌ {@code 20002}</td></tr>
+     *   <tr><td>{@code destroyed}（已销毁）</td><td>❌ {@code 20002}</td><td>❌ {@code 20002}</td></tr>
+     *   <tr><td>已删除（软删除）</td><td>❌ {@code 20002}</td><td>❌ {@code 20002}</td></tr>
+     * </table>
+     * <b>核心原则：作者总是能看到自己的内容（含其状态），别人只能看到已发布的。</b>
+     *
+     * <p><b>⚠️ 非作者访问待审 / 屏蔽内容返回 {@code 20002} 而不是 {@code 10003}</b>：
+     * 返回"无权限"等于承认"这条内容存在"。
+     * 而待审内容的存在本身就是不该被外人知道的信息 ——
+     * 攻击者可以用它探测"我的某条内容是不是被拦了"。
+     *
+     * <p><b>⭐⭐ AI 回复必须过审才返回</b>：只有 {@code review_status = 'passed'} 的回复
+     * 才会出现在 {@code aiReply} 字段里。<b>把未过审的 AI 内容展示给用户是不可接受的。</b>
+     *
+     * @param postId       帖子 ID
+     * @param viewerUserId 当前访问者；{@code null} 表示游客（{@code isAuthor} / {@code liked} 恒 false）
+     * @return 帖子详情（含 AI 回复，若有且已过审）
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 帖子 ID 查无记录 ·
+     *         {@code 20002} 已删除 / 已销毁 / 无权查看该状态的内容
+     */
+    PostDetailResponse getPostDetail(Long postId, Long viewerUserId);
 }

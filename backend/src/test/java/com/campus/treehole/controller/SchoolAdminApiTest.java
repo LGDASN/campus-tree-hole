@@ -75,8 +75,21 @@ class SchoolAdminApiTest {
     void cleanUp() {
         // 物理删除测试学校（school 表无逻辑删除字段，但用 JdbcTemplate 更明确）
         jdbcTemplate.update("DELETE FROM school WHERE name LIKE ?", TEST_PREFIX + "%");
-        // ⭐ 强制恢复"演示大学"为启用 —— 某个用例可能停用了它，不恢复会让后续测试与演示全废
-        jdbcTemplate.update("UPDATE school SET enabled = 1 WHERE name = '演示大学'");
+        // ⭐ 强制恢复**所有非测试学校**为启用。
+        //
+        // ⚠️ 这里原本只写 `WHERE name = '演示大学'`，因为当时库里只有那一所学校。
+        //    后来为了给信息流/详情测试做**隔离**，seed 里新增了"测试隔离大学"（第 2 所），
+        //    而这个类的用例会"把除目标外的学校全部停用"来测试
+        //    "不允许停用最后一所学校"的规则 —— 于是它把测试隔离大学停用后**没有恢复**，
+        //    导致 FeedApiTest / PostDetailApiTest 在后续运行时
+        //    **注册账号失败**（"暂不支持该学校"），而失败原因与它们自己的逻辑毫无关系。
+        //
+        //    **这是"测试之间的隐式耦合"，也是最难排查的一类失败** ——
+        //    单独跑某个测试类时完全正常，只有全量跑（或顺序变化）才暴露。
+        //
+        //    修法：不枚举学校名，而是**恢复所有启用了白名单语义的学校**。
+        //    用 `name NOT LIKE TEST_PREFIX%` 排除本类自己造的学校（它们马上要被删掉）。
+        jdbcTemplate.update("UPDATE school SET enabled = 1 WHERE name NOT LIKE ?", TEST_PREFIX + "%");
         // 清理测试产生的操作日志（按 target=school 且 reason 含测试标记）
         jdbcTemplate.update("DELETE FROM operation_log WHERE target_type = 'school' "
                 + "AND reason LIKE '测试%'");

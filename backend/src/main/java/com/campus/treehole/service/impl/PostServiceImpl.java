@@ -9,6 +9,10 @@ import com.campus.treehole.common.redis.CacheUtil;
 import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.PostCreateRequest;
 import com.campus.treehole.dto.request.PostUpdateRequest;
+import com.campus.treehole.dto.response.AiReplyVO;
+import com.campus.treehole.dto.response.PostDetailResponse;
+import com.campus.treehole.entity.AiReply;
+import com.campus.treehole.mapper.AiReplyMapper;
 import com.campus.treehole.dto.response.FeedItemResponse;
 import com.campus.treehole.dto.response.PostCreateResponse;
 import com.campus.treehole.dto.response.PostUpdateResponse;
@@ -71,6 +75,7 @@ public class PostServiceImpl implements PostService {
     private final UploadRecordMapper uploadRecordMapper;
     private final AnonymousIdentityMapper anonymousIdentityMapper;
     private final LikeRecordMapper likeRecordMapper;
+    private final AiReplyMapper aiReplyMapper;
     private final UserMapper userMapper;
     private final WordFilterService wordFilterService;
     private final AuthService authService;
@@ -898,6 +903,167 @@ public class PostServiceImpl implements PostService {
         }
         EmotionTag e = EmotionTag.fromCode(emotionTag.trim());
         return e == null ? null : e.getCode();
+    }
+
+    // ==================================================================================
+    //  帖子详情 3.4.5
+    // ==================================================================================
+
+    /** {@code ai_reply.review_status} 的"已过审"取值 —— 只有这个状态才对外展示 */
+    private static final String AI_REPLY_PASSED = "passed";
+
+    /**
+     * 帖子详情 —— {@code GET /posts/{id}}（3.4.5）。
+     *
+     * <p><b>⭐ 执行顺序即设计</b>：
+     * <ol>
+     *   <li><b>先判物理存在性</b>（绕过 {@code @TableLogic}）——
+     *       这是 {@code 10004}（从未存在）与 {@code 20002}（已删除）能区分开的前提</li>
+     *   <li>再判状态与可见性（作者 vs 他人）</li>
+     *   <li>组装详情（含 {@code isAuthor} / {@code liked} / {@code favorited} / {@code aiReply}）</li>
+     * </ol>
+     */
+    @Override
+    public PostDetailResponse getPostDetail(Long postId, Long viewerUserId) {
+        // ---- 1. 物理存在性 ----
+        if (postMapper.existsIgnoringLogicDelete(postId) == 0) {
+            throw new BizException(ErrorCode.NOT_FOUND, "帖子不存在");
+        }
+
+        // ---- 2. 加载 + 状态校验 ----
+        Post post = postMapper.selectById(postId);
+        if (post == null) {
+            // 物理存在但被 @TableLogic 过滤 → 已软删除
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已删除");
+        }
+
+        // 判断"我是不是作者"。⭐ 归属反查收口在 AuthService（唯一允许的反查入口）
+        Long ownerId = authService.ownerIdOfPost(postId);
+        boolean isAuthor = viewerUserId != null && ownerId != null && ownerId.equals(viewerUserId);
+
+        // ⭐⭐ 已销毁：对**所有人**（含作者）都返回 20002 而不是 10004。
+        //    理由见 PostService.getPostDetail 的注释（BR-062）：
+        //    销毁是用户自己设的预期行为，不是"链接坏了"。
+        if (post.getDestroyedAt() != null
+                || PostStatus.DESTROYED.getCode().equals(post.getStatus())) {
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已销毁");
+        }
+
+        // ---- 3. 可见性校验（非公开状态只对作者可见）----
+        String status = post.getStatus();
+        boolean publiclyVisible = PostStatus.PUBLISHED.getCode().equals(status);
+        if (!publiclyVisible && !isAuthor) {
+            // ⚠️ 刻意返回 20002 而不是 10003（无权限）：
+            //    返回"无权限"等于承认"这条内容存在"。
+            //    而待审内容的存在本身就是不该被外人知道的信息 ——
+            //    攻击者可以用它探测"我发的内容是不是被拦了"。
+            log.debug("非作者访问非公开内容，按状态非法处理：postId={}, status={}, viewer={}",
+                    postId, status, viewerUserId);
+            throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容不可见");
+        }
+
+        // ---- 4. 组装详情 ----
+        PostDetailResponse resp = new PostDetailResponse();
+        resp.setPostId(post.getId());
+        resp.setContent(post.getContent());
+        resp.setEmotionTag(post.getEmotionTag());
+        resp.setIpRegion(post.getIpRegion());
+        resp.setStatus(status);
+        resp.setLikeCount(post.getLikeCount());
+        resp.setCommentCount(post.getCommentCount());
+        resp.setFavoriteCount(post.getFavoriteCount());
+        resp.setIsAuthor(isAuthor);
+        resp.setDestroyAt(post.getDestroyAt());
+        resp.setCreatedAt(post.getCreatedAt());
+
+        // 匿名身份（昵称 + 头像种子）—— 单条查询，不需要批量
+        if (post.getAnonymousIdentityId() != null) {
+            AnonymousIdentity ai = anonymousIdentityMapper.selectById(post.getAnonymousIdentityId());
+            if (ai != null) {
+                resp.setDisplayName(ai.getDisplayName());
+                resp.setAvatarSeed(ai.getAvatarSeed());
+            }
+        }
+
+        // 图片（按展示顺序）
+        List<PostImage> images = postImageMapper.selectList(
+                new LambdaQueryWrapper<PostImage>()
+                        .eq(PostImage::getPostId, postId)
+                        .orderByAsc(PostImage::getSortOrder));
+        List<String> urls = new ArrayList<>(images.size());
+        for (PostImage img : images) {
+            urls.add(img.getUrl());
+        }
+        resp.setImages(urls);
+
+        // 我的点赞/收藏状态（未登录恒 false）
+        resp.setLiked(hasInteraction(viewerUserId, postId, TYPE_LIKE));
+        resp.setFavorited(hasInteraction(viewerUserId, postId, TYPE_FAVORITE));
+
+        // AI 回复（⭐⭐ 只有过审的才返回）
+        resp.setAiReply(loadPassedAiReply(postId));
+
+        return resp;
+    }
+
+    /**
+     * 查询"我是否对这条帖子点过赞 / 收藏过"。
+     *
+     * <p><b>⚠️ 详情页只有 1 条目标，因此这里是单条查询而非批量</b> ——
+     * 批量查是列表接口（一页 20 条）才需要的优化。
+     * <b>不要为了"写法统一"在这里套批量查询的壳</b>，那只会让代码更难读。
+     */
+    private boolean hasInteraction(Long viewerUserId, Long postId, String type) {
+        if (viewerUserId == null) {
+            return false;   // 游客没有"我"的概念
+        }
+        return likeRecordMapper.selectCount(new LambdaQueryWrapper<LikeRecord>()
+                .eq(LikeRecord::getUserId, viewerUserId)
+                .eq(LikeRecord::getTargetType, TARGET_POST)
+                .eq(LikeRecord::getTargetId, postId)
+                .eq(LikeRecord::getType, type)) > 0;
+    }
+
+    /**
+     * 加载**已过审**的 AI 暖心回复。
+     *
+     * <p><b>⭐⭐ 为什么必须过滤 {@code review_status}</b>：
+     * {@code ai_reply} 表有独立的 {@code review_status}（{@code pending/passed/rejected}）——
+     * 与用户的帖子一样，<b>AI 生成的内容本身也须过审</b>。
+     *
+     * <p>若不过滤，{@code pending}（待审）的 AI 内容会被直接展示给用户 ——
+     * 那意味着<b>AI 可能在没有任何人工确认的情况下把内容公开发布</b>。
+     * 对一个"AI 是增强而非依赖"的项目来说，这是必须堵住的一环。
+     * <b>种子数据里恰好有一条 {@code pending} 的 AI 回复，可用于验证这条规则。</b>
+     *
+     * <p><b>⭐ 同时保证标识字段非空</b>：{@code isAiGenerated} 恒为 {@code true}、
+     * {@code aiDisclosureText} 从库里取（该列 {@code NOT NULL} 且有默认值）。
+     * 即使库里因历史原因存了空串，这里也会兜底填上标准文案 ——
+     * <b>宁可文案重复，也不能漏标</b>（法定义务）。
+     *
+     * @return 已过审的回复；无回复或未过审时返回 {@code null}
+     */
+    private AiReplyVO loadPassedAiReply(Long postId) {
+        AiReply reply = aiReplyMapper.selectOne(new LambdaQueryWrapper<AiReply>()
+                .eq(AiReply::getPostId, postId)
+                .eq(AiReply::getReviewStatus, AI_REPLY_PASSED)
+                // uk_post 已保证一帖最多一条，这里 limit 1 只是防御性写法
+                .last("LIMIT 1"));
+        if (reply == null) {
+            return null;
+        }
+
+        AiReplyVO vo = new AiReplyVO();
+        vo.setReplyId(reply.getId());
+        vo.setContent(reply.getContent());
+        // ⭐ 恒为 true：数据库列的语义就是"本内容由 AI 生成"，不允许为 false
+        vo.setIsAiGenerated(true);
+        // ⭐ 标识文案不可为空 —— 库里有值就用库里的（便于运营调整文案），
+        //    空/缺失时兜底为标准文案。绝不返回 null 让前端自己想办法。
+        String disclosure = reply.getAiDisclosureText();
+        vo.setAiDisclosureText((disclosure == null || disclosure.isBlank())
+                ? "本回复由 AI 生成" : disclosure);
+        return vo;
     }
 
     // ==================================================================================

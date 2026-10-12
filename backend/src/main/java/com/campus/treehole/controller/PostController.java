@@ -16,6 +16,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import com.campus.treehole.dto.request.PostUpdateRequest;
+import com.campus.treehole.dto.response.PostDetailResponse;
 import com.campus.treehole.dto.response.PostUpdateResponse;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.PathVariable;
@@ -274,5 +275,76 @@ public class PostController {
     public Result<Void> deletePost(@PathVariable Long id) {
         postService.deletePost(id);
         return Result.success();
+    }
+
+    /**
+     * 帖子详情 —— {@code GET /posts/{id}}（3.4.5）。
+     *
+     * <p><b>⭐⭐ 已销毁返回 {@code 20002} 而不是 {@code 10004} / 404（BR-062）</b>：
+     * 404 会让用户以为"链接坏了 / 被删了"，而"内容已销毁"是产品的**预期行为**
+     * （用户自己设的 TTL）。**给出正确的语义，用户才不会觉得平台在偷偷删东西。**
+     *
+     * <p><b>⭐ 可见性规则</b>：
+     * <table border="1">
+     *   <caption>详情页可见性</caption>
+     *   <tr><th>状态</th><th>作者</th><th>他人 / 游客</th></tr>
+     *   <tr><td>{@code published}</td><td>✅</td><td>✅</td></tr>
+     *   <tr><td>{@code self_only}</td><td>✅</td><td>❌ {@code 20002}</td></tr>
+     *   <tr><td>{@code pending} 待审</td><td>✅（+ 状态提示）</td><td>❌ {@code 20002}</td></tr>
+     *   <tr><td>{@code blocked} 已屏蔽</td><td>✅（+ 状态提示）</td><td>❌ {@code 20002}</td></tr>
+     *   <tr><td>{@code destroyed} 已销毁</td><td>❌ {@code 20002}</td><td>❌ {@code 20002}</td></tr>
+     * </table>
+     * <b>核心原则：作者总是能看到自己的内容（含其状态），别人只能看到已发布的。</b>
+     * 作者访问自己的 {@code blocked} / {@code pending} 内容时拿到内容 + {@code status}，
+     * 前端展示"该内容因 XX 已被限制展示" ——
+     * <b>不返回 404 是必要的，用户需要知道"我的东西去哪了、为什么"。</b>
+     *
+     * <p><b>ⓘ 为什么非作者访问待审内容返回 {@code 20002} 而非 {@code 10003}</b>：
+     * 返回"无权限"等于承认"这条内容存在"，而待审内容的存在本身就不该被外人知道。
+     */
+    @Operation(summary = "帖子详情",
+            description = """
+                    获取帖子完整内容（正文、图片、互动数）与作者匿名身份。
+
+                    **⭐⭐ 已销毁返回 `20002` 而不是 `10004` / 404**（BR-062）：
+                    404 会让用户以为"链接坏了 / 被删了"，而"内容已销毁"是产品的**预期行为**
+                    （用户自己设的 TTL）。**给出正确的语义，用户才不会觉得平台在偷偷删东西。**
+
+                    **⭐ 可见性规则**：
+
+                    | 状态 | 作者 | 他人 / 游客 |
+                    |---|---|---|
+                    | `published` | ✅ | ✅ |
+                    | `self_only` | ✅ | ❌ `20002` |
+                    | `pending` 待审 | ✅（+ 状态提示） | ❌ `20002` |
+                    | `blocked` 已屏蔽 | ✅（+ 状态提示） | ❌ `20002` |
+                    | `destroyed` 已销毁 | ❌ `20002` | ❌ `20002` |
+
+                    作者访问自己的 `blocked` / `pending` 内容时会拿到内容 + `status` 字段，
+                    前端据此展示"该内容因 XX 已被限制展示"。
+
+                    **`isAuthor`**：供前端决定是否显示编辑/删除入口。
+                    ⚠️ **服务端仍会独立校验归属** —— 这个字段不能作为权限依据。
+
+                    **⭐⭐ `aiReply` 内嵌返回，且必带标识字段**：
+                    只要 `aiReply` 不为 `null`，`isAiGenerated`（恒 `true`）与
+                    `aiDisclosureText`（标识文案）就**必然非空**。前端**必须**展示标识文案 ——
+                    这是法定义务（《互联网信息服务深度合成管理规定》第 17 条）。
+                    把标识放在响应里而不是前端写死，是为了让"漏标"**在接口层就能被发现**。
+
+                    ⚠️ **只有 `review_status = 'passed'` 的 AI 回复才会返回** ——
+                    AI 生成的内容本身也须过审，未过审的绝不展示。
+
+                    **出参安全**：绝不含 `anonymousIdentityId` / `userId` / `phone` / `ip`
+                    （由 `NoIdentityLeakTest` 自动断言）。
+
+                    **错误码**：`10004`（帖子 ID 查无记录）·
+                    `20002`（已删除 / 已销毁 / 无权查看该状态的内容）。
+                    """)
+    @GetMapping("/{id}")
+    public Result<PostDetailResponse> getPostDetail(@PathVariable Long id) {
+        // ⭐ 公开接口：用 getUserIdOrNull（游客为 null → isAuthor / liked / favorited 恒 false）
+        Long viewerUserId = UserContext.getUserIdOrNull();
+        return Result.success(postService.getPostDetail(id, viewerUserId));
     }
 }
