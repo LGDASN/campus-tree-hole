@@ -267,4 +267,36 @@ public interface PostService {
      * @see #toggleLike(Long, Long, boolean)
      */
     PostInteractionResponse toggleFavorite(Long postId, Long viewerUserId, boolean cancel);
+
+    /**
+     * 关键词搜索 —— 对应 {@code GET /posts/search}（3.4.6）。
+     *
+     * <p><b>⭐⭐ 走的是与信息流**完全相同**的四层过滤链</b>：
+     * 文档明确"不允许搜索单独写一套 SQL，否则两处过滤口径必然不一致"。
+     * 口径不一致会让搜索能搜到**已屏蔽 / 待审 / 别校**的内容 ——
+     * 那等于开了一个绕过内容治理的后门，且从界面上完全看不出来。
+     *
+     * <p><b>⭐⭐ 全文索引 vs LIKE：按关键词长度自动选择</b>
+     * <ul>
+     *   <li>长度 ≥ {@code ngram_token_size} → {@code MATCH ... AGAINST}（走索引）</li>
+     *   <li>长度 &lt; {@code ngram_token_size} → 自动降级 {@code LIKE}</li>
+     * </ul>
+     * <b>为什么必须处理这个边界</b>：ngram 分词器按词长切词，
+     * <b>短于它的查询词根本不在索引里</b>，用 {@code MATCH} 查必然返回 0 条。
+     * 而文档规定关键词是 <b>1-32 字</b> —— 用户搜单字会得到空结果，
+     * 会以为功能坏了（而它其实"正确地"执行了一个永远匹配不到的查询）。
+     * 本项目<b>实测确认</b>了这一行为（单字 0 命中 / 双字正常命中）。
+     *
+     * @param viewerUserId 当前访问者；{@code null} 表示游客（不限流，见实现说明）
+     * @param school       学校（围墙）；未登录时必传
+     * @param keyword      关键词，1-32 字（必填）
+     * @param cursor       游标；首页传 {@code null}
+     * @param size         每页条数，默认 10、最大 20
+     * @return 游标分页结果（结构同 3.4.4）
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10001} 关键词为空 / 超 32 字 / size 或 cursor 非法 ·
+     *         {@code 20001} 搜索频率超限（30 次/分钟）
+     */
+    CursorResult<FeedItemResponse> searchPosts(Long viewerUserId, String school,
+                                               String keyword, Long cursor, Integer size);
 }

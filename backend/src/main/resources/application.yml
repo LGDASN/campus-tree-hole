@@ -43,6 +43,19 @@ treehole:
   school:
     allowed:
       - 演示大学
+  search:
+    # MySQL ngram 分词器的词长（对应服务端变量 ngram_token_size）
+    #
+    # ⭐ 唯一用途：判断"搜索关键词是否短到无法被索引匹配"。
+    #    ngram 按该长度切词，短于它的查询词不在索引里，
+    #    用 MATCH 查必然返回 0 条 —— 此时后端会自动降级为 LIKE。
+    #
+    # ⚠️ 必须与实际数据库一致！若你改了 MySQL 的 ngram_token_size，
+    #    这里也要改（改完需重建 FULLTEXT 索引），否则会出现
+    #    "本该能搜到的词返回空结果"。
+    #
+    # 查询方式：SHOW VARIABLES LIKE 'ngram_token_size';
+    ngram-token-size: 2
   upload:
     # 图片存放目录（相对项目根目录）；该目录已在 .gitignore 中排除
     dir: ./uploads

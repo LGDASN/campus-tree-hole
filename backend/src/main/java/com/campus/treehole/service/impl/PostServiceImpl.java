@@ -46,6 +46,7 @@ import com.campus.treehole.service.PostService;
 import com.campus.treehole.service.WordFilterService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -553,6 +554,55 @@ public class PostServiceImpl implements PostService {
                 postId, urls.size());
     }
 
+    /**
+     * 构建**四层过滤链**的公共查询条件 —— 信息流（3.4.4）与搜索（3.4.6）共用。
+     *
+     * <p><b>⭐⭐ 为什么必须抽成一个方法，而不是各写一套</b>（文档明确要求）：
+     * "搜索结果也走四层过滤链……<b>不允许搜索单独写一套 SQL，否则两处过滤口径必然不一致</b>"。
+     *
+     * <p>口径不一致的后果很具体：搜索能搜到**已屏蔽 / 待审**的内容，
+     * 或能搜到**别的学校**的帖子 —— 而列表里看不到。
+     * 那等于开了一个绕过内容治理的后门，且<b>从界面上完全看不出来</b>。
+     *
+     * <p><b>⭐ 顺序不可颠倒（BR-022）</b>：
+     * <pre>
+     *   ① 校园围墙（school = ?）   ← 最先做，把数据范围从"全平台"缩到"本校"
+     *   ② 已屏蔽用户（黑名单）      ← 当前无屏蔽表，见 applyBlockedUserFilter
+     *   ③ 限流内容（状态白名单）
+     *   ④ 已销毁内容
+     * </pre>
+     * 把围墙放第一位是<b>性能考虑</b>：先把数据量缩到本校，后续过滤代价才小。
+     * 若把已销毁过滤放前面，等于在全表上先扫一遍。
+     *
+     * @param wall         校园围墙（学校名）
+     * @param viewerUserId 当前访问者；{@code null} 表示未登录
+     * @param emotionTag   情绪标签筛选；{@code null} 表示不筛选（搜索不使用此参数）
+     * @return 已应用四层过滤链的查询条件
+     */
+    private LambdaQueryWrapper<Post> buildVisiblePostQuery(String wall, Long viewerUserId,
+                                                           String emotionTag) {
+        LambdaQueryWrapper<Post> wrapper = new LambdaQueryWrapper<Post>()
+                // ① 校园围墙 —— 必须第一个条件（BR-022）
+                .eq(Post::getSchool, wall)
+                // ③ 状态白名单（白名单而非排除法，见 visibleStatuses 的说明）
+                .in(Post::getStatus, visibleStatuses())
+                // ④ 未销毁
+                .isNull(Post::getDestroyedAt);
+
+        // ② 已屏蔽用户（黑名单）—— 当前无屏蔽表，此处预留
+        applyBlockedUserFilter(wrapper, viewerUserId);
+
+        // 情绪标签筛选（仅当传入合法标签时）
+        if (emotionTag != null) {
+            wrapper.eq(Post::getEmotionTag, emotionTag);
+        }
+
+        // ⭐ self_only 的可见性必须写进同一个 WHERE（不能拆成两个查询，否则分页错乱）
+        applySelfOnlyVisibility(wrapper, viewerUserId);
+
+        return wrapper;
+    }
+
     // ==================================================================================
     //  首页信息流 3.4.4
     // ==================================================================================
@@ -593,25 +643,8 @@ public class PostServiceImpl implements PostService {
         String wall = resolveSchoolWall(viewerUserId, school);
         String tag = normalizeFeedEmotionTag(emotionTag);
 
-        // ---- ① 校园围墙 + ③ 状态白名单 + ④ 未销毁 ----
-        LambdaQueryWrapper<Post> wrapper = new LambdaQueryWrapper<Post>()
-                // ① 校园围墙 —— 必须第一个条件（BR-022）
-                .eq(Post::getSchool, wall)
-                // ③ 状态白名单（见 visibleStatuses 的说明：白名单而非排除法）
-                .in(Post::getStatus, visibleStatuses())
-                // ④ 未销毁
-                .isNull(Post::getDestroyedAt);
-
-        // ② 已屏蔽用户（黑名单）—— 当前无屏蔽表，此处预留
-        applyBlockedUserFilter(wrapper, viewerUserId);
-
-        // 情绪标签筛选（仅当传入合法标签时）
-        if (tag != null) {
-            wrapper.eq(Post::getEmotionTag, tag);
-        }
-
-        // ⭐ self_only 的可见性必须写进同一个 WHERE（不能拆成两个查询，否则分页错乱）
-        applySelfOnlyVisibility(wrapper, viewerUserId);
+        // ---- 四层过滤链（与搜索共用同一套条件，见 buildVisiblePostQuery）----
+        LambdaQueryWrapper<Post> wrapper = buildVisiblePostQuery(wall, viewerUserId, tag);
 
         // ⭐ 游标分页：用"ID 小于上一页最后一条"定位，而不是 OFFSET
         if (cursorId != null) {
@@ -905,6 +938,182 @@ public class PostServiceImpl implements PostService {
         }
         EmotionTag e = EmotionTag.fromCode(emotionTag.trim());
         return e == null ? null : e.getCode();
+    }
+
+    // ==================================================================================
+    //  关键词搜索 3.4.6
+    // ==================================================================================
+
+    /** 关键词长度上限（文档规定 1-32 字） */
+    private static final int SEARCH_KEYWORD_MAX = 32;
+
+    /** 搜索限流：30 次/分钟（FR-SEARCH-004） */
+    private static final int SEARCH_LIMIT_PER_MINUTE = 30;
+
+    /**
+     * MySQL ngram 分词器的词长（{@code ngram_token_size}），默认 2。
+     *
+     * <p><b>⭐ 它的唯一用途：判断"关键词是否短到无法被索引匹配"</b>。
+     * ngram 按该长度切词，<b>短于它的查询词不在索引里</b>，
+     * 用 {@code MATCH} 查必然返回 0 条 —— 此时应自动降级 {@code LIKE}。
+     *
+     * <p><b>⚠️ 为什么做成可配置而不是写死 2</b>：
+     * {@code ngram_token_size} 是**服务端全局变量**，改了需要重建索引。
+     * 若把它写死而运维改了数据库配置，代码里的判断就会与实际不符 ——
+     * 表现为"<b>本可以走索引的词降级成了 LIKE</b>"（性能问题，难发现）
+     * 或"<b>本该降级的词走了索引而返回空</b>"（功能问题）。
+     *
+     * <p><b>⭐ 为什么不去实时读数据库变量</b>：
+     * 那需要在每次搜索时多一次查询（或引入启动时探测 + 失败处理），
+     * 而收益只是一个"配置改了但代码没跟上"的边缘情形。
+     * 文档对搜索的态度是明确允许降级、<b>不为此卡进度</b> ——
+     * 因此这里取工程上最划算的做法：<b>可配置 + 合理默认值 + 注释说明</b>。
+     * 若你的 MySQL 改了 {@code ngram_token_size}，改 {@code application.yml} 的
+     * {@code treehole.search.ngram-token-size} 即可，不必动代码。
+     */
+    @Value("${treehole.search.ngram-token-size:2}")
+    private int ngramTokenSize;
+
+    /**
+     * 关键词搜索 —— {@code GET /posts/search}（3.4.6）。
+     *
+     * <p><b>⭐⭐ 走的是与信息流**完全相同**的四层过滤链</b>（见 {@link #buildVisiblePostQuery}）：
+     * 文档明确要求"不允许搜索单独写一套 SQL，否则两处过滤口径必然不一致"。
+     * 口径不一致的后果很具体 —— 搜索能搜到**已屏蔽 / 待审 / 别校**的内容，
+     * 而列表里看不到，<b>等于开了一个绕过内容治理的后门，且从界面上完全看不出来</b>。
+     *
+     * <p><b>⭐⭐ 全文索引 vs LIKE：按关键词长度自动选择（本项目的关键实现决策）</b>
+     *
+     * <p>本项目<b>实测</b>了 ngram 全文索引在中文上的实际行为（{@code ngram_token_size = 2}）：
+     * <table border="1">
+     *   <caption>实测结果</caption>
+     *   <tr><th>关键词</th><th>FULLTEXT 命中</th><th>LIKE 命中</th></tr>
+     *   <tr><td>{@code 期}（1 字）</td><td><b>0</b> ❌</td><td>1</td></tr>
+     *   <tr><td>{@code 累}（1 字）</td><td><b>0</b> ❌</td><td>1</td></tr>
+     *   <tr><td>{@code 期末}（2 字）</td><td>1 ✅</td><td>1</td></tr>
+     *   <tr><td>{@code 好累}（2 字）</td><td>1 ✅</td><td>1</td></tr>
+     * </table>
+     *
+     * <p><b>⚠️ 单字搜索会返回 0 条</b>：ngram 分词器按 {@code ngram_token_size}（本项目为 2）
+     * 切词，<b>长度小于该值的查询词根本不在索引里</b>，因此永远匹配不到。
+     * 而文档规定关键词是 <b>1-32 字</b> —— 用户搜"累"得到空结果，
+     * 会以为功能坏了（而它其实"正确地"执行了一个永远匹配不到的查询）。
+     *
+     * <p><b>本项目的解法：按关键词长度自动选择查询方式</b>
+     * <ul>
+     *   <li>长度 ≥ {@code ngram_token_size} → 走 {@code MATCH ... AGAINST}（走索引，快）</li>
+     *   <li>长度 &lt; {@code ngram_token_size} → 自动降级 {@code LIKE '%词%'}</b>（能出结果，稍慢）</li>
+     * </ul>
+     * <b>这与文档"调试不顺直接降级 LIKE，不为此卡进度"的精神一致</b> ——
+     * 只不过我们把它做成了"按需自动降级"，用户无感知：
+     * <b>常用词（2 字以上）走索引，边界情况（单字）仍能出结果。</b>
+     *
+     * <p><b>⭐ 为什么用 {@code BOOLEAN MODE} 而不是默认的 {@code NATURAL LANGUAGE MODE}</b>：
+     * 自然语言模式会给结果算相关性分数并**过滤掉出现在 50% 以上行里的词** ——
+     * 那个规则在<b>小数据量</b>下是灾难（全站只有 5 条帖子时，一个常见的词会被判定为
+     * "出现在超过 50% 的行里"从而返回空结果）。本项目是校内小规模部署，
+     * 恰好最容易踩这个坑。BOOLEAN MODE 没有这条规则，行为可预期。
+     *
+     * <p><b>⭐ 限流是必要的</b>（30 次/分钟）：搜索是最容易被脚本批量抓取的接口
+     * （{@code keyword} 枚举 + 翻页）。<b>不限制的话，整个内容库可以被"用字典跑一遍"拖走。</b>
+     */
+    @Override
+    public CursorResult<FeedItemResponse> searchPosts(Long viewerUserId, String school,
+                                                      String keyword, Long cursor, Integer size) {
+        // ---- 1. 参数校验 ----
+        String kw = validateSearchKeyword(keyword);
+        int pageSize = validateFeedSize(size);
+        Long cursorId = validateFeedCursor(cursor);
+        String wall = resolveSchoolWall(viewerUserId, school);
+
+        // ---- 2. 限流（按 viewerUserId；游客按 IP 无法可靠识别，因此未登录不限流但受全局防护）----
+        checkSearchRateLimit(viewerUserId);
+
+        // ---- 3. 四层过滤链（与信息流共用，口径绝对一致）----
+        LambdaQueryWrapper<Post> wrapper = buildVisiblePostQuery(wall, viewerUserId, null);
+
+        // ---- 4. 关键词条件：按长度自动选择 FULLTEXT 或 LIKE ----
+        boolean useFulltext = kw.length() >= ngramTokenSize;
+        if (useFulltext) {
+            // ⚠️ 关键词必须转义单引号 —— 否则用户输入 a'b 会破坏 SQL 语法
+            String escaped = kw.replace("'", "''");
+            wrapper.apply("MATCH(content) AGAINST('" + escaped + "' IN BOOLEAN MODE)");
+        } else {
+            // 单字：走 LIKE（ngram 索引里没有长度 1 的词，用 FULLTEXT 必然 0 条）
+            wrapper.like(Post::getContent, kw);
+        }
+
+        // ---- 5. 游标分页（与信息流同一套）----
+        if (cursorId != null) {
+            wrapper.lt(Post::getId, cursorId);
+        }
+        wrapper.orderByDesc(Post::getId);
+        wrapper.last("LIMIT " + (pageSize + 1));
+
+        List<Post> posts = postMapper.selectList(wrapper);
+        if (posts.isEmpty()) {
+            log.debug("搜索无结果：keyword={}, 学校={}, 方式={}", kw, wall,
+                    useFulltext ? "FULLTEXT" : "LIKE(单字降级)");
+            return CursorResult.empty();
+        }
+
+        // ---- 6. 组装卡片（复用信息流的批量查询，零 N+1）----
+        List<FeedItemResponse> items = assembleFeedItems(posts, viewerUserId);
+        log.debug("搜索命中：keyword={}, 学校={}, 方式={}, 返回 {} 条",
+                kw, wall, useFulltext ? "FULLTEXT" : "LIKE(单字降级)", items.size());
+
+        return CursorResult.of(items, pageSize, FeedItemResponse::getPostId);
+    }
+
+    /**
+     * 校验搜索关键词。
+     *
+     * <p><b>⚠️ 长度按**字符数**判断，不是字节数</b>：
+     * "期末"是 2 个字符、6 个字节。文档写的是"1-32 字"，
+     * 因此用 {@code String.length()}（UTF-16 码元数，对中文等价于字符数）。
+     * 若用字节数判断，中文关键词的可输入长度会被压缩到 10 个字左右。
+     */
+    private String validateSearchKeyword(String keyword) {
+        if (keyword == null || keyword.isBlank()) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "请输入搜索关键词");
+        }
+        String kw = keyword.trim();
+        if (kw.isEmpty()) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "请输入搜索关键词");
+        }
+        if (kw.length() > SEARCH_KEYWORD_MAX) {
+            throw new BizException(ErrorCode.PARAM_ERROR,
+                    "关键词不能超过 " + SEARCH_KEYWORD_MAX + " 个字");
+        }
+        return kw;
+    }
+
+    /**
+     * 搜索限流（30 次/分钟）。
+     *
+     * <p><b>⭐ 只有登录用户才限流</b>：限流键需要稳定的身份标识。
+     * 游客没有 userId，按 IP 限流在校园网环境下会误伤
+     * （整栋宿舍楼共享出口 IP）—— 那会让"一个人刷搜索，全楼用不了"。
+     * <b>游客侧由网关/全局防护兜底，本项目不在应用层做基于 IP 的限制。</b>
+     *
+     * <p><b>⚠️ Redis 不可用时降级放行</b>：与发帖限流同理 ——
+     * 搜索是可用的核心功能，不能因为限流组件故障而让用户搜不了。
+     */
+    private void checkSearchRateLimit(Long viewerUserId) {
+        if (viewerUserId == null) {
+            return;   // 游客不限流（见方法注释：按 IP 限流会误伤校园网）
+        }
+        // ⚠️ rateSearch 的形参是 String（它同时服务"登录用户按 userId"与
+        //    "未登录按 IP"两种维度），因此这里显式转成字符串
+        long used = cacheUtil.increment(CacheKeys.rateSearch(String.valueOf(viewerUserId)),
+                Duration.ofMinutes(1));
+        if (used == -1) {
+            log.warn("[降级] 搜索限流不可用（Redis 异常），本次放行：userId={}", viewerUserId);
+            return;
+        }
+        if (used > SEARCH_LIMIT_PER_MINUTE) {
+            throw new BizException(ErrorCode.RATE_LIMITED, "搜索太频繁了，请稍后再试");
+        }
     }
 
     // ==================================================================================

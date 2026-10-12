@@ -424,4 +424,71 @@ public class PostController {
         boolean cancel = request != null && request.isCancel();
         return Result.success(postService.toggleFavorite(id, userId, cancel));
     }
+
+    /**
+     * 关键词搜索 —— {@code GET /posts/search}（3.4.6）。
+     *
+     * <p><b>⚠️ 路由冲突提醒</b>：本类还有 {@code GET /posts/{id}}。
+     * Spring 的路径匹配里**精确路径优先于路径变量**，
+     * 因此 {@code /posts/search} 会命中本方法而不是 {@code /{id}}。
+     * <b>但这个"优先"不是靠代码顺序保证的</b> —— 它由 Spring 的
+     * {@code PatternsRequestCondition} 排序决定（字面量段优先级更高）。
+     * 若哪天有人给 {@code /{id}} 加了正则约束，这个结论可能改变 ——
+     * 因此测试里专门有一条"搜索不会被 /{id} 抢走"的用例。
+     *
+     * <p><b>⭐⭐ 走与信息流完全相同的四层过滤链</b>（文档要求）：
+     * 口径不一致会让搜索能搜到已屏蔽 / 待审 / 别校内容，
+     * 等于开了绕过内容治理的后门，且从界面上完全看不出来。
+     *
+     * <p><b>⭐⭐ 全文索引 vs LIKE 按关键词长度自动选择</b>：
+     * ngram 分词器按 {@code ngram_token_size}（本项目为 2）切词，
+     * <b>短于它的查询词不在索引里</b>，用 {@code MATCH} 查必然 0 条。
+     * 而文档规定关键词 1-32 字 —— 因此单字搜索会自动降级为 {@code LIKE}。
+     */
+    @Operation(summary = "关键词搜索",
+            description = """
+                    按关键词搜索帖子正文，结果限定本校，已屏蔽内容不返回（FR-SEARCH-002/003）。
+
+                    **⭐⭐ 搜索结果走与首页列表完全相同的四层过滤链**：
+                    校园围墙 → 已屏蔽用户 → 限流内容 → 已销毁内容。
+                    **共用同一套查询条件**（不允许搜索单独写一套 SQL，否则两处过滤口径必然不一致）。
+
+                    **⭐⭐ ngram 全文索引 + 单字自动降级**：
+
+                    MySQL 默认全文索引按空格分词，**中文整段会被当成一个词** ——
+                    搜"期末"匹配不到"期末周真的好累"。必须用
+                    `FULLTEXT KEY ... WITH PARSER ngram`（本项目已建 `ft_content` 索引）。
+
+                    ⚠️ 但 ngram 按 `ngram_token_size`（本项目为 **2**）切词，
+                    **单字查询词不在索引里**，用 `MATCH` 查必然返回 0 条。
+                    而关键词允许 1-32 字 —— 因此：
+
+                    | 关键词长度 | 实际查询方式 |
+                    |---|---|
+                    | ≥ 2 字 | `MATCH ... AGAINST`（走全文索引） |
+                    | 1 字 | **自动降级 `LIKE '%词%'`** |
+
+                    本项目**实测确认**了这一行为（单字 0 命中 / 双字正常命中）。
+                    **"能搜到"比"用上索引"更重要** —— 用户搜"累"得到空结果会以为功能坏了。
+
+                    **⭐ 分页与响应结构**：同 `GET /posts`（3.4.4，游标分页 + 帖子卡片字段）。
+
+                    **⭐ 限流**：**30 次/分钟**（按登录用户）。
+                    搜索是最容易被脚本批量抓取的接口（`keyword` 枚举 + 翻页），
+                    不限流则整个内容库可以被"用字典跑一遍"拖走。
+                    ⚠️ 游客不限流 —— 按 IP 限流在校园网下会误伤（整栋宿舍楼共享出口 IP）。
+
+                    **错误码**：`10001`（关键词为空或超 32 字、`size`/`cursor` 非法）·
+                    `20001`（搜索频率超限）。
+                    """)
+    @GetMapping("/search")
+    public Result<CursorResult<FeedItemResponse>> searchPosts(
+            @RequestParam(required = false) String keyword,
+            @RequestParam(required = false) String school,
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(required = false) Integer size) {
+        // ⭐ 公开接口：与首页列表同理，游客可搜索（但必须显式传 school）
+        Long viewerUserId = UserContext.getUserIdOrNull();
+        return Result.success(postService.searchPosts(viewerUserId, school, keyword, cursor, size));
+    }
 }
