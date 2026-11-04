@@ -18,6 +18,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 
 /**
@@ -34,25 +35,35 @@ public class WordFilterServiceImpl implements WordFilterService {
     private final SensitiveWordMapper sensitiveWordMapper;
 
     /**
-     * 当前生效的词库快照。
+     * 当前生效的词库快照引用 —— **整个词库视图的唯一持有者**。
      *
-     * <p><b>⭐⭐ 为什么是 {@code volatile} 而不是普通字段</b>：
-     * 热更新时由定时任务线程写入新快照，而匹配由大量请求线程读取。
-     * {@code volatile} 保证"读到的一定是完整的某个快照"，
-     * 而不是"构造到一半的对象"（后者会导致随机漏匹配或死循环）。
+     * <p><b>⭐⭐ 为什么是 `AtomicReference` 而不是 `volatile` 字段（阶段四任务 3 的重构）</b>
      *
-     * <p>注意：{@code volatile} 只保证<b>引用可见性</b>，
-     * <b>快照本身的不可变性</b>由 {@link WordFilterContext} 的 final 字段保证 —— 两者缺一不可。
+     * <p>重构前这里是<b>两个</b> {@code volatile} 字段：{@code context} 与 {@code cachedWords}，
+     * 在 {@code reload()} 里分两次写：
+     *
+     * <pre>{@code
+     * this.cachedWords = List.copyOf(words);   // ← volatile 写 ①
+     * this.context = newContext;               // ← volatile 写 ②
+     * }</pre>
+     *
+     * <p><b>这两个写不是原子的。</b> 每个 {@code volatile} 写自身原子，但<b>两次写之间有窗口</b> ——
+     * 此刻读线程可能看到「新词条列表 + 旧自动机」，也可能看到反过来。
+     *
+     * <p>这正是文档"<b>热更新必须原子替换引用</b>"（单数）要禁止的情形：
+     * 被原子替换的应当是<b>「整个词库视图」</b>，而不是几个字段各自替换。
+     *
+     * <p><b>本重构的修正</b>：把词条列表也并入 {@link WordFilterContext}，
+     * 使"版本 / 自动机 / 正则 / 词条列表 / 跳过数"同属一个不可变快照。
+     * 这里只持有一个引用，<b>一次替换完成全部切换</b> ——
+     * 「词条与自动机不一致」在结构上不可能发生。
+     *
+     * <p><b>⭐ 为什么用 {@code AtomicReference} 而不仍是 {@code volatile} 字段</b>：
+     * 见 {@link WordFilterContext#swap} 的说明 —— 关键是把"原子替换"这件事
+     * <b>收敛成一个方法</b>，让原子性不依赖调用方记得写对。
      */
-    private volatile WordFilterContext context = new WordFilterContext(
-            "empty", new AcAutomaton(List.of()), new AcAutomaton(List.of()), List.of());
-
-    /**
-     * 最近一次加载的词条（供 {@link #snapshotWords()} 与管理端展示）。
-     *
-     * <p>同样是 {@code volatile}，与 {@link #context} 一起被替换。
-     */
-    private volatile List<SensitiveWord> cachedWords = List.of();
+    private final AtomicReference<WordFilterContext> contextRef =
+            new AtomicReference<>(WordFilterContext.empty());
 
     /**
      * 启动时加载词库。
@@ -79,10 +90,18 @@ public class WordFilterServiceImpl implements WordFilterService {
      *
      * <p><b>⭐ 七步执行流程，顺序不可变</b>（《开发流程文档.md》5.3）：
      * 归一化 → contains 扫描 → exact 整段匹配 → 正则 → 拼音 → 取最严重动作 → 处置正文。
+     *
+     * <p><b>⭐⭐ 为什么在方法开头只读一次 {@code contextRef.get()}</b>：
+     * 一次检测必须**全程使用同一个快照**。
+     * 若在多处各自 {@code get()}，热更新恰好发生在中间时，
+     * 同一次检测就会「用旧自动机扫描、用新正则库判断」——
+     * 结果是<b>命中结果与处置动作来自两个不同版本的词库</b>，行为无法解释。
+     * <b>把快照取到局部变量，是保证"一次请求一个视图"的关键。</b>
      */
     @Override
     public WordCheckResult check(String text) {
-        WordFilterContext ctx = this.context;
+        // ⭐ 全程使用同一个快照（见方法注释：多处 get() 会让一次检测跨越两个版本）
+        WordFilterContext ctx = this.contextRef.get();
 
         WordCheckResult result = new WordCheckResult();
         result.setWordVersion(ctx.version());
@@ -280,15 +299,26 @@ public class WordFilterServiceImpl implements WordFilterService {
     // ==================================================================================
 
     /**
-     * 重新加载词库并原子替换快照。
+     * 重新加载词库并**原子替换**快照（《开发流程文档.md》5.3 硬性约束）。
      *
-     * <p><b>⭐⭐ 原子替换的两步</b>：
+     * <p><b>⭐⭐ 两步，顺序不可颠倒</b>：
      * <ol>
-     *   <li>在局部变量里构建<b>完整的新快照</b>（此时旧快照仍在服务请求）</li>
-     *   <li>一次性替换引用（{@code volatile} 写）</li>
+     *   <li>在<b>局部变量</b>里构建完整的新快照（此时旧快照仍在正常服务请求）</li>
+     *   <li>用 {@link WordFilterContext#swap} 一次性替换引用</li>
      * </ol>
-     * 绝不允许"清空旧词库 → 逐个加入新词条"这种中间态 ——
-     * 那期间到达的请求会看到不完整甚至空的词库。
+     *
+     * <p><b>⚠️ 绝不允许的写法</b>：
+     * <ul>
+     *   <li>"清空旧词库 → 逐个加入新词条" —— 那期间到达的请求会看到不完整甚至空的词库，
+     *       表现为<b>违规内容在这个窗口里全部放行</b></li>
+     *   <li>"分多个字段分别赋值" —— 即本类重构前的写法（{@code cachedWords} 与
+     *       {@code context} 各写一次），两次写之间读线程会看到<b>词条与自动机不一致</b>。
+     *       详见类注释与 {@link WordFilterContext#swap}</li>
+     * </ul>
+     *
+     * <p><b>⭐ 为什么第 1 步要在局部变量里做</b>：只要没走到第 2 步，
+     * 旧快照就完全不受影响 —— 构建过程中抛任何异常（比如数据库断连、正则编译失败）
+     * 都<b>不会让线上检测能力降级</b>。这是"先构建、后切换"最重要的收益。
      */
     @Override
     public void reload() {
@@ -297,12 +327,14 @@ public class WordFilterServiceImpl implements WordFilterService {
                         .eq(SensitiveWord::getEnabled, true));
         String version = computeVersion(words);
 
-        // 构建新快照（旧快照此刻仍在正常服务）
+        // ---- 第 1 步：构建完整的新快照（旧快照此刻仍在正常服务）----
+        //    ⭐ 这里若抛异常，旧快照保持不变，检测能力不受影响
         WordFilterContext newContext = AcAutomatonBuilder.build(words, version);
 
-        // ⭐ 原子替换
-        this.cachedWords = List.copyOf(words);
-        this.context = newContext;
+        // ---- 第 2 步：一次原子替换（词条列表与自动机同时生效）----
+        WordFilterContext old = WordFilterContext.swap(contextRef, newContext);
+        log.info("词库已热更新：{} → {}（旧快照仍在服务完本轮已开始的检测）",
+                old.version(), newContext.version());
 
         if (newContext.isEmpty()) {
             log.error("⚠️ 敏感词库为空！内容检测将全部放行（无词可匹配）。"
@@ -312,17 +344,24 @@ public class WordFilterServiceImpl implements WordFilterService {
 
     @Override
     public String currentVersion() {
-        return context.version();
+        return contextRef.get().version();
     }
 
     @Override
     public int currentWordCount() {
-        return context.wordCount();
+        return contextRef.get().wordCount();
     }
 
+    /**
+     * 当前生效的词条列表。
+     *
+     * <p><b>⭐ 直接取自快照</b>（{@code loadedWords()}）而不是另一个缓存字段 ——
+     * 它返回的列表与"正在用于匹配的自动机"来自**同一个快照**，
+     * 因此"后台显示有某词、但检测不生效"这种排查噩梦不可能发生。
+     */
     @Override
     public List<SensitiveWord> snapshotWords() {
-        return cachedWords;
+        return contextRef.get().loadedWords();
     }
 
     /**

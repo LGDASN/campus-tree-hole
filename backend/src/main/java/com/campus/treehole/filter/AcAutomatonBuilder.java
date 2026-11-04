@@ -91,14 +91,26 @@ public final class AcAutomatonBuilder {
             }
         }
 
+        // ⭐⭐ 词条列表与跳过数**一并放进快照**（阶段四任务 3 的核心约束）：
+        //    "当前生效词库"的展示必须与实际用于匹配的自动机是**同一份数据**，
+        //    否则会出现"后台显示有某词、但检测不生效"的排查噩梦。
+        //    它们与自动机同属一个不可变快照，因此**结构上不可能不一致**。
         WordFilterContext ctx = new WordFilterContext(
                 version,
                 new AcAutomaton(containsEntries),
                 new AcAutomaton(exactEntries),
-                regexEntries);
+                regexEntries,
+                words,
+                skipped);
 
         log.info("敏感词上下文已构建：version={}, contains={}, exact={}, regex={}, 跳过={}",
                 version, containsEntries.size(), exactEntries.size(), regexEntries.size(), skipped);
+
+        if (skipped > 0) {
+            // ⚠️ 跳过意味着"词库里有、但检测不生效" —— 治理场景里必须让运维看到
+            log.warn("⚠️ 有 {} 条词条未被加载（空白词或非法正则），它们**不会参与检测**。"
+                    + "请检查 sensitive_word 表", skipped);
+        }
         return ctx;
     }
 }
