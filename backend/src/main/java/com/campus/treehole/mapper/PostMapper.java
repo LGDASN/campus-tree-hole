@@ -3,6 +3,7 @@ package com.campus.treehole.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.campus.treehole.entity.Post;
 import org.apache.ibatis.annotations.Param;
+import java.time.LocalDateTime;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
 
@@ -132,4 +133,63 @@ public interface PostMapper extends BaseMapper<Post> {
     @Update("UPDATE post SET status = 'deleted', deleted_at = NOW() "
             + "WHERE id = #{id} AND deleted_at IS NULL")
     int softDeleteById(@Param("id") Long id);
+
+    // ==================================================================================
+    //  TTL 销毁扫描（阶段四任务 10，定时任务每分钟一次）
+    // ==================================================================================
+
+    /**
+     * 查出一批**已到期待销毁**的帖子 ID（TTL 销毁扫描的第一步）。
+     *
+     * <p><b>⭐⭐ {@code status NOT IN ('pending','blocked')} 这个条件不能漏</b>（BR-061）：
+     * 审核中与已屏蔽的帖子是<b>审核证据</b> —— 若因 TTL 到期被删掉，
+     * 会导致「违规内容消失、举报无法处理、用户申诉时平台拿不出依据」。
+     * <b>审核结论确定后</b>才会重新计算 {@code destroy_at}（见 3.8.3）。
+     *
+     * <p><b>⚠️ 必须显式写 {@code deleted_at IS NULL}</b>：
+     * 手写 SQL <b>不会</b>被 MyBatis-Plus 的 {@code @TableLogic} 自动追加条件
+     * （这条铁律本项目已多次踩到）。漏了它会把"用户已删除的帖子"也算进来，
+     * 虽然结果无害，但会让扫描日志里的数量失真、干扰排查。
+     *
+     * <p><b>⭐ 为什么先查 ID 再逐条条件更新，而不是一条大 UPDATE</b>：
+     * <ol>
+     *   <li>一条 {@code UPDATE ... WHERE destroy_at <= NOW()} 会锁住大量行，
+     *       长事务会拖慢发帖与信息流查询</li>
+     *   <li>逐条更新能<b>精确记录销毁了哪些帖子</b>，便于日志与测试断言</li>
+     *   <li>配合 {@code LIMIT} 可以控制单轮负载，避免积压时一次冲垮数据库</li>
+     * </ol>
+     *
+     * @param now   当前时间（由调用方传入，便于测试注入"未来时间"）
+     * @param limit 单批条数
+     * @return 待销毁帖子 ID 列表
+     */
+    @Select("SELECT id FROM post "
+            + "WHERE destroy_at IS NOT NULL AND destroy_at <= #{now} AND destroyed_at IS NULL "
+            + "AND status NOT IN ('pending','blocked') AND deleted_at IS NULL "
+            + "ORDER BY destroy_at ASC LIMIT #{limit}")
+    List<Long> selectExpiredDestroyIds(@Param("now") LocalDateTime now, @Param("limit") int limit);
+
+    /**
+     * 销毁单个帖子 —— **带条件的更新（幂等）**。
+     *
+     * <p><b>⭐⭐ 为什么更新语句里要重复一遍筛选条件</b>：
+     * 从"查到 ID"到"执行更新"之间有一小段时间窗口，期间帖子可能：
+     * <ul>
+     *   <li>已被审核员处置为 {@code blocked}（变成审核证据，不该销毁）</li>
+     *   <li>已被作者删除</li>
+     *   <li>已被上一轮扫描或另一个实例销毁</li>
+     * </ul>
+     * 把这些条件写进 {@code WHERE}，<b>受影响行数为 0 就说明"不该销毁"或"已经销毁"</b>，
+     * 两种情况下跳过都是正确行为。**这就是"条件更新（5.2①）"在定时任务里的应用。**
+     *
+     * <p>⚠️ {@code destroyed_at = NOW(3)} 是<b>销毁事实</b>，只写一次；
+     * {@code destroy_at} 保留，便于事后追查"它本该什么时候被销毁"。
+     *
+     * @return 1 = 本次真的销毁了；0 = 已被销毁 / 状态已变 / 未到期（跳过）
+     */
+    @Update("UPDATE post SET status = 'destroyed', destroyed_at = NOW(3) "
+            + "WHERE id = #{id} AND destroy_at IS NOT NULL AND destroy_at <= #{now} "
+            + "AND destroyed_at IS NULL AND status NOT IN ('pending','blocked') "
+            + "AND deleted_at IS NULL")
+    int destroyIfExpired(@Param("id") Long id, @Param("now") LocalDateTime now);
 }

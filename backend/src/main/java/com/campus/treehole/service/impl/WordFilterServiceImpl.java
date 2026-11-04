@@ -452,4 +452,28 @@ public class WordFilterServiceImpl implements WordFilterService {
         }
         return words.size() + ":" + maxUpdated;
     }
+
+    /**
+     * 从数据库重算版本号（不重建自动机）—— 见接口注释。
+     *
+     * <p><b>⚠️ 只 select {@code updated_at}</b>：本方法每 60 秒跑一次，
+     * 没必要把词条文本也捞出来（词库大时那是几百 KB 的无用传输）。
+     *
+     * <p><b>⚠️ 查询失败返回 null</b>：让调用方跳过本轮。
+     * 若"失败"被当成"版本变了"，一次数据库抖动就会触发重建 ——
+     * 而重建需要全量读词库，抖动期间重建失败的概率更高，容易连环失败。
+     */
+    @Override
+    public String currentDbVersion() {
+        try {
+            List<SensitiveWord> words = sensitiveWordMapper.selectList(
+                    new LambdaQueryWrapper<SensitiveWord>()
+                            .eq(SensitiveWord::getEnabled, true)
+                            .select(SensitiveWord::getUpdatedAt));
+            return computeVersion(words);
+        } catch (Exception e) {
+            log.warn("读取词库版本失败（本轮版本比对跳过）：{}", e.getMessage());
+            return null;
+        }
+    }
 }

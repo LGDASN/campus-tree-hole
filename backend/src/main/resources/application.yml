@@ -38,6 +38,18 @@ mybatis-plus:
 
 # ==================== 业务参数（可在管理端动态覆盖，见《接口文档.md》3.11.4） ====================
 treehole:
+  # ⭐ 定时任务总开关（《开发流程文档.md》5.8、阶段四任务 10）
+  #
+  # 关闭时：DestroyScanTask 的三个 @Scheduled 方法会立刻 return
+  #         （任务能力仍在，测试与运维脚本仍可手动调用 MaintenanceService）。
+  # 开启时：TTL 到期销毁 / 禁言到期解除 / 敏感词版本比对 每分钟自动执行。
+  #
+  # ⚠️ 开发环境在 application-dev.yml 里显式设为 false：
+  #    后台任务会"悄悄改数据"（测试刚发的帖子被 TTL 扫走、刚封的用户被解除），
+  #    排查时很难联想到是定时任务干的。演示/生产置 true。
+  schedule:
+    enabled: ${TREEHOLE_SCHEDULE_ENABLED:false}
+
   # 已启用学校列表（注册时校验，决定内容可见范围 —— 内容围墙，FR-ACC-003）
   # ⚠️ 必须与 seed.sql 里演示账号的 school 一致，否则用种子账号的学校名注册会被拒
   school:
