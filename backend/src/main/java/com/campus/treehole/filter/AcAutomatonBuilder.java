@@ -4,6 +4,8 @@ import com.campus.treehole.entity.SensitiveWord;
 import lombok.extern.slf4j.Slf4j;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.List;
 import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
@@ -48,6 +50,9 @@ public final class AcAutomatonBuilder {
         List<AcAutomaton.WordEntry> containsEntries = new ArrayList<>();
         List<AcAutomaton.WordEntry> exactEntries = new ArrayList<>();
         List<WordFilterContext.RegexEntry> regexEntries = new ArrayList<>();
+        // ⭐ 拼音变体：键 = 词条的紧凑拼音，值 = 词条原文（报告与去重用）
+        List<AcAutomaton.WordEntry> pinyinEntries = new ArrayList<>();
+        Map<String, String> pinyinKeyToWord = new HashMap<>();
         int skipped = 0;
 
         if (words != null) {
@@ -85,8 +90,12 @@ public final class AcAutomatonBuilder {
                                     w.getId(), w.getWord(), e.getDescription());
                         }
                     }
-                    default -> containsEntries.add(new AcAutomaton.WordEntry(
-                            normalizedWord, w.getCategory(), w.getAction()));
+                    default -> {
+                        containsEntries.add(new AcAutomaton.WordEntry(
+                                normalizedWord, w.getCategory(), w.getAction()));
+                        // ⭐ 同时登记它的拼音形式（拼音变体检测，见 addPinyinEntry）
+                        addPinyinEntry(normalizedWord, w, pinyinEntries, pinyinKeyToWord);
+                    }
                 }
             }
         }
@@ -101,10 +110,13 @@ public final class AcAutomatonBuilder {
                 new AcAutomaton(exactEntries),
                 regexEntries,
                 words,
-                skipped);
+                skipped,
+                new AcAutomaton(pinyinEntries),
+                pinyinKeyToWord);
 
-        log.info("敏感词上下文已构建：version={}, contains={}, exact={}, regex={}, 跳过={}",
-                version, containsEntries.size(), exactEntries.size(), regexEntries.size(), skipped);
+        log.info("敏感词上下文已构建：version={}, contains={}, exact={}, regex={}, 拼音={}, 跳过={}",
+                version, containsEntries.size(), exactEntries.size(), regexEntries.size(),
+                pinyinEntries.size(), skipped);
 
         if (skipped > 0) {
             // ⚠️ 跳过意味着"词库里有、但检测不生效" —— 治理场景里必须让运维看到
@@ -112,5 +124,77 @@ public final class AcAutomatonBuilder {
                     + "请检查 sensitive_word 表", skipped);
         }
         return ctx;
+    }
+
+    /**
+     * 把一条词条的**紧凑拼音形式**登记进拼音自动机（拼音变体检测）。
+     *
+     * <p><b>⭐⭐ 为什么必须在构建期做，而不是匹配时现算</b>
+     *
+     * <p>拼音转换是逐字的哈希查找，单条不算贵；但词库有上千条时，
+     * <b>每次检测都把整库转一遍拼音</b>就等于把自动机的 O(文本长度) 优势全部还回去。
+     * 构建期算一次、之后只查自动机 —— 与"失败指针预先构建"是同一个思路。
+     *
+     * <p><b>⭐ 哪些词条会被登记（三条准入规则，都是为了压制误伤）</b>
+     * <ol>
+     *   <li><b>必须含汉字</b>：{@code abc} 这类纯字母词条的"拼音"就是它自己，
+     *       登记进拼音自动机后，只要文本里出现 {@code abc} 就会同时命中字面路径与拼音路径 ——
+     *       <b>纯重复，没有意义</b></li>
+     *   <li><b>拼音长度 ≥ 4</b>：单字词（如「狗」{@code gou}）的拼音太短，
+     *       与正常英文单词、其它词的拼音片段碰撞概率高（{@code gou} / {@code go} + {@code u}）</li>
+     *   <li><b>拼音与原文不同</b>：若词条本身就是拼音形态（{@code jiaweixin}），
+     *       字面路径已经能匹配，无需再走拼音路径</li>
+     * </ol>
+     *
+     * <p><b>⚠️ 字表覆盖有限（约 180 字）</b>：未收录的汉字在拼音串里保持原样，
+     * 因此该词的拼音形式会"夹着汉字"，实际很难与文本的拼音串对上 ——
+     * 表现为<b>该词的拼音变体检测失效</b>（不漏报、但漏检）。
+     * 这是本项目<b>有意接受的范围</b>（《开发流程文档.md》5.3：拼音只做字表覆盖范围内的），
+     * 扩大字表即可提升覆盖，不需要改逻辑。
+     */
+    private static void addPinyinEntry(String normalizedWord,
+                                       SensitiveWord source,
+                                       List<AcAutomaton.WordEntry> pinyinEntries,
+                                       Map<String, String> pinyinKeyToWord) {
+        // 规则 ①：**词条原文**必须含汉字。纯字母/符号词条（abc）的「拼音」就是它自己，
+        //        登记进拼音自动机只会与字面路径重复命中。
+        //        ⚠️ 判据必须看**原文**、不能看拼音串 —— 拼音串转换后天然不含汉字，
+        //        用它判断会让所有词条都被跳过（本方法第一版就栽在这里：日志里「拼音=0」）。
+        if (!containsChinese(normalizedWord)) {
+            return;
+        }
+
+        String compactPinyin = PinyinConverter.toCompactPinyin(normalizedWord);
+
+        // 规则 ②：拼音串里若仍残留汉字，说明字表没覆盖全 —— 这个键几乎不可能被匹配到，
+        //        登记它只会白占内存。跳过（表现为该词的拼音变体漏检，而非误报）。
+        if (containsChinese(compactPinyin)) {
+            return;
+        }
+        // 规则 ③：太短的拼音碰撞概率高（单字词如「狗」→ gou）
+        if (compactPinyin.length() < MIN_PINYIN_KEY_LENGTH) {
+            return;
+        }
+        // 规则 ④：拼音与原文相同（词条本身就写成拼音）则无需拼音路径
+        if (compactPinyin.equals(normalizedWord)) {
+            return;
+        }
+
+        pinyinEntries.add(new AcAutomaton.WordEntry(
+                compactPinyin, source.getCategory(), source.getAction()));
+        pinyinKeyToWord.put(compactPinyin, normalizedWord);
+    }
+
+    /** 拼音键的最小长度（低于此值碰撞过多，见 addPinyinEntry 的规则②） */
+    private static final int MIN_PINYIN_KEY_LENGTH = 4;
+
+    /** 是否含汉字（用于判断拼音转换是否完全） */
+    private static boolean containsChinese(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.UnicodeScript.of(s.charAt(i)) == Character.UnicodeScript.HAN) {
+                return true;
+            }
+        }
+        return false;
     }
 }

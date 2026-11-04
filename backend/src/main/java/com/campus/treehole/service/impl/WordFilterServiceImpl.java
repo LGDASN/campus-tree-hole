@@ -147,14 +147,13 @@ public class WordFilterServiceImpl implements WordFilterService {
             }
         }
 
-        // ---- 5. 拼音扫描（捕获拼音变体）----
-        //    ⭐ 拼音命中的位置与原文下标无法对应，因此**只记录命中、不参与替换定位**。
-        //    它只影响"处置等级"，见 determineAction。
+        // ---- 5. 拼音变体扫描 ----
+        //    ⭐ 拼音命中的位置在**拼音串**上，与原文下标无对应关系，因此只记录、不参与替换。
+        //    ⭐⭐ 处置按来源分级，见下方 letterOrigin。
         //
-        //    ⭐⭐ 必须去重：只接受"中文路径没命中过"的词条（见下方说明）。否则
-        //    `PinyinConverter` 会把**未收录的汉字原样保留**，
-        //    自动机在拼音文本上再命中一次同样的中文词 ——
-        //    表现为 hitCount 翻倍，且 pinyinHit 对**普通中文命中**误报为 true。
+        //    ⚠️ 去重是必需的：用户直接写了中文「加微信」时，中文路径已命中，
+        //       拼音路径也会命中（拼音相同）。必须把拼音键还原成词条原文，
+        //       才能识别出"这是同一条词"。
         Set<String> alreadyHitWords = new HashSet<>();
         for (MatchResult h : hits) {
             if (h.word() != null) {
@@ -163,23 +162,31 @@ public class WordFilterServiceImpl implements WordFilterService {
         }
 
         boolean pinyinHit = false;
-        String pinyinText = PinyinConverter.toPinyinText(normalized.normalized());
-        if (!pinyinText.isEmpty() && !pinyinText.equals(normalized.normalized())) {
-            List<MatchResult> pinyinHits = ctx.containsAutomaton().match(pinyinText);
-            for (MatchResult p : pinyinHits) {
-                // ⭐⭐ 去重：同一个词条已经在中文路径命中过，就不再记一次拼音命中。
-                //    原因：toPinyinText 只对**字表内**的汉字做转换，未收录的字原样保留 ——
-                //    于是「甲甲」这类词在拼音文本里仍然是「甲甲」，
-                //    自动机会再命中一次，产生**重复计数**与**假的拼音命中标记**。
-                //    ⚠️ 这不是"给拼音打的补丁"，而是"拼音路径只应报告中文路径没发现的命中"——
-                //    一旦将来把词条的拼音形式也放进自动机（真正的拼音变体检测），
-                //    那种命中天然不在 alreadyHitWords 里，本判断不会妨碍它。
-                if (p.word() != null && alreadyHitWords.contains(p.word())) {
-                    continue;
+        String compactPinyin = PinyinConverter.toCompactPinyin(normalized.normalized());
+        // ⚠️ 这里**不能**用 "拼音串 == 原文 就跳过" 做短路优化。
+        //    反例：文本就是裸拼音 "jiaweixin"（**最典型的规避形态**）——
+        //    它没有任何汉字可转换，拼音串与原文完全相同，
+        //    一旦短路就会**恰好跳过最该检测的那类输入**。
+        //    本方法第一版正是这样漏检的：字母型全部命中不了。
+        //    （字表未覆盖的汉字同理：全部原样保留时也会与原文字面相同。）
+        if (!compactPinyin.isEmpty()) {
+            for (MatchResult p : ctx.pinyinAutomaton().match(compactPinyin)) {
+                // 拼音键 → 词条原文（报告与去重都用原文）
+                String originalWord = ctx.pinyinKeyToWord().getOrDefault(p.word(), p.word());
+                if (alreadyHitWords.contains(originalWord)) {
+                    continue;   // ⭐ 字面路径已命中，不重复计
                 }
+
+                // ⭐⭐ 判定命中来源（决定处置上限）：
+                //    字母型   = 原文里**真的出现了**这串拼音字母（用户主动打拼音规避）
+                //    谐音型   = 原文里没有这串字母，是同音汉字转换来的
+                //    判据：归一化原文是否直接包含该拼音串 —— 简单、无需额外索引。
+                boolean letterOrigin = normalized.normalized().contains(p.word());
+
+                String capped = WordFilterContext.capPinyinAction(p.action(), letterOrigin);
                 pinyinHit = true;
                 // 位置标记为 -1，明确"不可用于替换"
-                hits.add(new MatchResult(p.word(), -1, -1, "pinyin", p.category(), p.action()));
+                hits.add(new MatchResult(originalWord, -1, -1, "pinyin", p.category(), capped));
             }
         }
 
@@ -385,6 +392,11 @@ public class WordFilterServiceImpl implements WordFilterService {
     @Override
     public int currentWordCount() {
         return contextRef.get().wordCount();
+    }
+
+    @Override
+    public int currentPinyinWordCount() {
+        return contextRef.get().pinyinWordCount();
     }
 
     /**

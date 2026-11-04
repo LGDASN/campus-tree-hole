@@ -45,7 +45,37 @@ public final class PinyinConverter {
     }
 
     /**
-     * 整段文本转拼音。
+     * 把一段文本压成**紧凑拼音串**：转拼音后去掉全部空格。
+     *
+     * <p><b>⭐⭐ 为什么需要"紧凑"版本（拼音变体检测的关键）</b>
+     *
+     * <p>{@link #toPinyinText} 用空格分隔拼音（避免 {@code xian} / {@code xi}+{@code an}
+     * 这类跨字歧义）。但用户写拼音规避时<b>空格是自己随手加的</b>：
+     * <pre>
+     *   词条「加微信」 → jia wei xin
+     *   用户写「jiaweixin」 / 「jia wei xin」 / 「jia  weixin」
+     * </pre>
+     * 若保留空格，上面三种写法只有第二种能命中 ——
+     * <b>实际命中率会低到没有意义</b>。
+     *
+     * <p>紧凑化把两侧都拉平成同一形式，因此
+     * <b>用户随便怎么断词都能命中</b>。
+     *
+     * <p><b>⚠️ 紧凑化会带回跨字歧义（{@code xian} 既可能是「先」也可能是「西安」）</b>：
+     * 这是<b>有意接受的代价</b>。缓解措施在调用方 ——
+     * 拼音命中的处置被<b>限制在人工复核以内</b>（见
+     * {@code WordFilterContext.capPinyinAction}），因此歧义只会让内容进审核队列，
+     * <b>不会直接拒发或打码</b>。
+     *
+     * @param text 已归一化的文本
+     * @return 去掉空格的拼音串；未收录的汉字与非中文字符原样保留
+     */
+    public static String toCompactPinyin(String text) {
+        return toPinyinText(text).replace(" ", "");
+    }
+
+    /**
+     * 整段文本转拼音（**空格分隔**）。
      *
      * <p><b>⭐ 每个字的拼音之间用空格分隔</b>，原因：
      * <ul>
@@ -103,6 +133,15 @@ public final class PinyinConverter {
         put(m, "身", "shen"); put(m, "份", "fen");   put(m, "证", "zheng");
         put(m, "号", "hao");
         put(m, "测", "ce");   put(m, "试", "shi");   put(m, "变", "bian"); put(m, "体", "ti");
+
+        // ---- 谐音替代常用字（拼音变体检测用，FR-WORD-002）----
+        // ⭐ 为什么这几类字必须收：**谐音规避**（同音不同字）要靠它们把
+        //    「加维信」也转成 jiaweixin，才能与词条「加微信」的拼音对上。
+        //    若缺一个字，该词的谐音变体就会静默漏检（字面检测仍正常）。
+        // ⚠️ 这条路径的覆盖度**完全取决于字表**：词条与谐音写法里的每个字都必须在表内。
+        //    因此谐音检测的召回率低于字母型（字母型只要词条的字在表内即可）。
+        put(m, "沙", "sha");  put(m, "砂", "sha");   put(m, "纱", "sha");  put(m, "刹", "sha");
+        put(m, "带", "dai");  put(m, "袋", "dai");   put(m, "维", "wei");  put(m, "威", "wei");
 
         // ---- 高频绕过/组合用字 ----
         put(m, "逼", "bi");   put(m, "蠢", "chun");  put(m, "笨", "ben");  put(m, "猪", "zhu");

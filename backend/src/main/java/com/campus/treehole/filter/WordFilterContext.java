@@ -101,6 +101,45 @@ public final class WordFilterContext {
     private final List<RegexEntry> regexEntries;
 
     /**
+     * **拼音变体**自动机 —— 存放词条的**紧凑拼音形式**（{@code 加微信 → jiaweixin}）。
+     *
+     * <p><b>⭐⭐ 为什么必须有独立的一个自动机（这是拼音检测能工作的前提）</b>
+     *
+     * <p>拼音规避有<b>两种</b>表现形式，而它们在"中文词库"里都匹配不到：
+     * <table border="1">
+     *   <caption>两种拼音规避</caption>
+     *   <tr><th>形式</th><th>用户写的</th><th>对中文词条「加微信」</th></tr>
+     *   <tr><td><b>字母型</b></td><td>{@code jiaweixin}</td><td>❌ 完全匹配不到</td></tr>
+     *   <tr><td><b>汉字谐音型</b></td><td>{@code 加维信}（同音不同字）</td><td>❌ 完全不同字</td></tr>
+     * </table>
+     *
+     * <p>唯一的共同点是<b>拼音相同</b>。因此：
+     * <ol>
+     *   <li>把<b>词条</b>转成紧凑拼音放进这个自动机</li>
+     *   <li>把<b>待检文本</b>也转成紧凑拼音</li>
+     *   <li>两者匹配 —— 上述两种形式都能命中</li>
+     * </ol>
+     *
+     * <p><b>⚠️ 上一版实现的错误</b>：拿"文本的拼音"去扫<b>中文词库</b>。
+     * 那条路径只可能命中"未被转换的汉字原文"，因此
+     * <b>永远检测不到任何拼音规避</b>，只产生重复计数。
+     */
+    private final AcAutomaton pinyinAutomaton;
+
+    /**
+     * 紧凑拼音 → 词条原文 的映射。
+     *
+     * <p><b>⭐ 为什么需要它</b>：{@link #pinyinAutomaton} 的键是拼音串
+     * （{@code jiaweixin}），但报告与去重需要<b>词条原文</b>（{@code 加微信}）。
+     * 有了这个映射，命中后能还原出"到底命中了哪条词"。
+     *
+     * <p><b>⭐⭐ 它还承担去重职责</b>：若用户直接写了中文「加微信」，
+     * 中文路径已经命中过；拼音路径也会命中（拼音相同）。
+     * 必须靠这个映射把拼音命中还原成原文，才能识别出"这是同一条词、不该重复计数"。
+     */
+    private final java.util.Map<String, String> pinyinKeyToWord;
+
+    /**
      * 本快照构建时所用的**词条原文列表**（不可变视图）。
      *
      * <p><b>⭐ 它与自动机同属一个快照</b>（见类注释第二节）：
@@ -132,6 +171,18 @@ public final class WordFilterContext {
                              List<RegexEntry> regexEntries,
                              List<SensitiveWord> loadedWords,
                              int skippedCount) {
+        this(version, containsAutomaton, exactAutomaton, regexEntries, loadedWords, skippedCount,
+                new AcAutomaton(List.of()), java.util.Map.of());
+    }
+
+    public WordFilterContext(String version,
+                             AcAutomaton containsAutomaton,
+                             AcAutomaton exactAutomaton,
+                             List<RegexEntry> regexEntries,
+                             List<SensitiveWord> loadedWords,
+                             int skippedCount,
+                             AcAutomaton pinyinAutomaton,
+                             java.util.Map<String, String> pinyinKeyToWord) {
         this.version = version;
         this.containsAutomaton = containsAutomaton;
         this.exactAutomaton = exactAutomaton;
@@ -139,6 +190,10 @@ public final class WordFilterContext {
         this.regexEntries = regexEntries == null ? List.of() : List.copyOf(regexEntries);
         this.loadedWords = loadedWords == null ? List.of() : List.copyOf(loadedWords);
         this.skippedCount = skippedCount;
+        this.pinyinAutomaton = pinyinAutomaton == null ? new AcAutomaton(List.of()) : pinyinAutomaton;
+        this.pinyinKeyToWord = pinyinKeyToWord == null
+                ? java.util.Map.of()
+                : java.util.Map.copyOf(pinyinKeyToWord);
     }
 
     /**
@@ -210,6 +265,74 @@ public final class WordFilterContext {
     /** 本快照构建时使用的词条列表（不可变，供管理端展示与测试） */
     public List<SensitiveWord> loadedWords() {
         return loadedWords;
+    }
+
+    /** 拼音变体自动机（键为词条的紧凑拼音） */
+    public AcAutomaton pinyinAutomaton() {
+        return pinyinAutomaton;
+    }
+
+    /** 紧凑拼音 → 词条原文（报告与去重用） */
+    public java.util.Map<String, String> pinyinKeyToWord() {
+        return pinyinKeyToWord;
+    }
+
+    /** 参与拼音变体检测的词条数 */
+    public int pinyinWordCount() {
+        return pinyinAutomaton.size();
+    }
+
+    /**
+     * ⭐⭐⭐ **拼音命中的处置上限** —— 拼音检测的"信任度分级"。
+     *
+     * <p>拼音匹配天生比字面匹配<b>弱</b>：同一串拼音可能对应多个同音词
+     * （{@code xian} 既是「先」也是「西安」；{@code shazi} 既是「傻子」也可能是「沙子」）。
+     * 因此<b>不能</b>让拼音命中直接沿用词条的原始动作 ——
+     * 那会让"碰巧同音"的正常内容被自动拒发或打码，而用户<b>完全无法理解为什么</b>。
+     *
+     * <p>本方法按<b>命中来源的置信度</b>给出上限：
+     *
+     * <table border="1">
+     *   <caption>来源 → 处置上限</caption>
+     *   <tr><th>来源</th><th>例子</th><th>置信度</th><th>上限</th></tr>
+     *   <tr>
+     *     <td><b>字母型</b>（用户真的打了拼音字母）</td>
+     *     <td>「jiaweixin」</td>
+     *     <td>高 —— 汉语里不会自然出现这串字母</td>
+     *     <td>{@code intercept}（转人工复核）</td>
+     *   </tr>
+     *   <tr>
+     *     <td><b>汉字谐音型</b>（同音不同字）</td>
+     *     <td>「加维信」</td>
+     *     <td>中 —— 可能与正常同音词混淆</td>
+     *     <td>{@code log}（只记录，不处置）</td>
+     *   </tr>
+     * </table>
+     *
+     * <p><b>⭐ 为什么字母型也只到 {@code intercept}、而不是沿用 {@code reject}</b>：
+     * 拼音匹配存在假阳性（例如某条词的拼音恰好等于一个英文单词）。
+     * <b>自动拒发是用户无法申诉的终局处置</b>，把它建立在近似匹配之上风险过高；
+     * 转人工复核既能兜住真实规避，又不会误杀。
+     *
+     * <p><b>⭐ 为什么两种来源都不做 {@code replace}</b>：拼音命中的位置在
+     * <b>拼音串</b>上，与原文下标无对应关系（{@code 加*微*信} 的原文长度与
+     * {@code jiaweixin} 完全不同）。强行替换只会把用户文字改坏。
+     *
+     * @param wordAction   词条原本的动作
+     * @param letterOrigin 是否是"用户直接写了拼音字母"（置信度更高）
+     * @return 处置后的动作（严重度不超过给定上限）
+     */
+    public static String capPinyinAction(String wordAction, boolean letterOrigin) {
+        int wordSeverity = severityOf(wordAction);
+        if (!letterOrigin) {
+            // 汉字谐音：只记录。即使词条是 reject 也不阻断 —— 同音误伤代价太大
+            return "log";
+        }
+        // 字母型：最高到 intercept；本来就是 log 的保持 log（不要无故升级）
+        if (wordSeverity >= severityOf("intercept")) {
+            return "intercept";
+        }
+        return wordAction == null ? "log" : wordAction;
     }
 
     /** 构建时被跳过的词条数（空白词、非法正则等） */
