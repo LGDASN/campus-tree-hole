@@ -1,6 +1,9 @@
 package com.campus.treehole.service;
 
 import com.campus.treehole.common.result.CursorResult;
+import com.campus.treehole.dto.request.AuditHandleRequest;
+import com.campus.treehole.dto.response.AuditHandleResponse;
+import com.campus.treehole.dto.response.AuditTaskDetailResponse;
 import com.campus.treehole.dto.response.AuditTaskResponse;
 
 /**
@@ -48,4 +51,45 @@ public interface AuditService {
      */
     CursorResult<AuditTaskResponse> listTasks(String status, String source, String priority,
                                               Long cursor, Integer size);
+
+    /**
+     * 审核任务详情 —— {@code GET /audit/tasks/{id}}（3.8.2）。
+     *
+     * <p><b>⭐⭐⭐ 出参绝不含 {@code userId}</b>，且<b>举报列表连 {@code reporterId} 都不含</b>：
+     * 审核员判断"举报是否成立"只需要理由与证据，<b>不需要知道是谁举报的</b>
+     * （BR-030「举报人身份永久不可见」）。
+     * <b>举报一旦可被识别，举报量会立刻崩塌</b> —— 而治理闭环完全依赖举报这个入口。
+     *
+     * <p><b>⭐ {@code previousViolations} 用"次数"代替"身份"</b>：
+     * 审核员需要"这个人是不是惯犯"来判断处置力度，但不需要知道他是谁。
+     *
+     * @param taskId 任务 ID
+     * @return 任务详情（含完整内容、图片、AI 结果、历史举报）
+     * @throws com.campus.treehole.common.exception.BizException {@code 10004} 任务不存在
+     */
+    AuditTaskDetailResponse getTaskDetail(Long taskId);
+
+    /**
+     * 处置 —— {@code POST /audit/tasks/{id}/handle}（3.8.3）。
+     *
+     * <p><b>⭐⭐⭐ 并发处置用条件更新（乐观锁），不加锁</b>：
+     * {@code WHERE id = ? AND status <> 'done'}，受影响行数为 0 即
+     * "已被他人处理"，返回 {@code 20006}。
+     * <b>不能用"先查状态再更新"</b> —— 那中间有窗口，两人都会"成功"。
+     *
+     * <p><b>⭐ 处置必须留痕</b>（FR-AUDIT-007）：写 {@code operation_log} 含前后快照，
+     * 由控制器的 {@code @LogOperation} + AOP 完成，<b>不允许手工 insert</b>。
+     *
+     * <p><b>⭐ 处置后重算 {@code destroy_at}</b>（BR-061）：
+     * 被屏蔽的帖子暂停 TTL 计时；恢复发布时按原 {@code ttl_seconds} 重新计算销毁时间。
+     *
+     * @param taskId      任务 ID
+     * @param auditorId   处置人（写进 {@code audit_task.assignee_id}）
+     * @param request     处置结果、理由、禁言天数
+     * @return 处置后的内容状态 + 是否已通知作者
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 任务不存在 · {@code 20006} 已被他人处置 ·
+     *         {@code 10001} 结果/理由非法、{@code ban} 缺 {@code banDays}
+     */
+    AuditHandleResponse handleTask(Long taskId, Long auditorId, AuditHandleRequest request);
 }

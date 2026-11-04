@@ -1,6 +1,23 @@
 package com.campus.treehole.service.impl;
 
+import com.campus.treehole.entity.AiLabel;
+import com.campus.treehole.entity.Notification;
+import com.campus.treehole.dto.request.AuditHandleRequest;
+import com.campus.treehole.dto.response.AiLabelVO;
+import com.campus.treehole.dto.response.AuditHandleResponse;
+import com.campus.treehole.dto.response.AuditPostVO;
+import com.campus.treehole.dto.response.AuditReportVO;
+import com.campus.treehole.dto.response.AuditTaskDetailResponse;
+import com.campus.treehole.enums.AuditReason;
+import com.campus.treehole.enums.AuditResult;
+import com.campus.treehole.mapper.AiLabelMapper;
+import com.campus.treehole.mapper.NotificationMapper;
+import com.campus.treehole.service.AuthService;
+import com.campus.treehole.service.UserSanctionService;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
 import com.campus.treehole.common.result.CursorResult;
@@ -60,6 +77,11 @@ public class AuditServiceImpl implements AuditService {
     private final AnonymousIdentityMapper identityMapper;
     private final PostImageMapper postImageMapper;
     private final ReportMapper reportMapper;
+    private final AiLabelMapper aiLabelMapper;
+    private final NotificationMapper notificationMapper;
+    private final UserSanctionService userSanctionService;
+    private final AuthService authService;
+    private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
 
     /** 分页默认 / 最大条数 */
     private static final int DEFAULT_SIZE = 20;
@@ -423,5 +445,529 @@ public class AuditServiceImpl implements AuditService {
             throw new BizException(ErrorCode.PARAM_ERROR, "cursor 必须为正整数");
         }
         return cursor;
+    }
+
+    // ==================================================================================
+    //  3.8.2 任务详情
+    // ==================================================================================
+
+    @Override
+    public AuditTaskDetailResponse getTaskDetail(Long taskId) {
+        AuditTask task = auditTaskMapper.selectById(taskId);
+        if (task == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "审核任务不存在");
+        }
+
+        AuditTaskDetailResponse resp = new AuditTaskDetailResponse();
+        resp.setTaskId(task.getId());
+        resp.setSource(task.getSource());
+        resp.setPriority(task.getPriority());
+        resp.setStatus(task.getStatus());
+        resp.setResult(task.getResult());
+        // ⭐ reason 字段里存的是 reasonCode|reasonDetail 的组合（见 handleTask），
+        //    这里拆开回显，前端不必自己解析。
+        String[] parts = splitReason(task.getReason());
+        resp.setReasonCode(parts[0]);
+        resp.setReasonName(parts[0] == null ? null : AuditReason.nameOf(parts[0]));
+        resp.setReasonDetail(parts[1]);
+
+        resp.setTargetType(task.getTargetType());
+        resp.setTargetId(task.getTargetId());
+
+        // ---- 内容 + 昵称 + 图片 ----
+        TaskContext ctx = loadContext(List.of(task));
+        String content = null;
+        Long identityId = null;
+        List<String> images = List.of();
+        if (TARGET_POST.equals(task.getTargetType())) {
+            Post p = ctx.posts.get(task.getTargetId());
+            if (p != null) {
+                content = p.getContent();
+                identityId = p.getAnonymousIdentityId();
+                resp.setEmotionTag(p.getEmotionTag());
+                resp.setIpRegion(p.getIpRegion());
+                resp.setPostStatus(p.getStatus());
+                resp.setCreatedAt(p.getCreatedAt());
+                images = loadImageUrls(p.getId());
+            }
+        } else if (TARGET_COMMENT.equals(task.getTargetType())) {
+            Comment c = ctx.comments.get(task.getTargetId());
+            if (c != null) {
+                content = c.getContent();
+                identityId = c.getAnonymousIdentityId();
+                resp.setPostStatus(c.getStatus());
+                resp.setCreatedAt(c.getCreatedAt());
+            }
+        }
+        resp.setContent(content);
+        resp.setImages(images);
+        resp.setAnonymousIdentityId(identityId);
+        resp.setDisplayName(identityId == null ? null : ctx.displayNameByIdentity.get(identityId));
+
+        // ---- ⭐ 累计违规次数（用"次数"代替"身份"）----
+        Long ownerId = ownerIdOf(task);
+        resp.setPreviousViolations(ownerId == null ? 0 : auditTaskMapper.countPreviousViolations(ownerId));
+
+        // ---- AI 识别结果（参考而非结论）----
+        resp.setAiLabel(loadAiLabel(task));
+
+        // ---- 历史举报（⭐ 不含 reporterId）----
+        resp.setReports(loadReports(task));
+
+        return resp;
+    }
+
+    /** 取图片 URL 列表（详情页给全部图片） */
+    private List<String> loadImageUrls(Long postId) {
+        List<PostImage> images = postImageMapper.selectList(
+                new LambdaQueryWrapper<PostImage>()
+                        .eq(PostImage::getPostId, postId)
+                        .orderByAsc(PostImage::getSortOrder));
+        List<String> urls = new ArrayList<>(images.size());
+        for (PostImage img : images) {
+            urls.add(img.getUrl());
+        }
+        return urls;
+    }
+
+    /** 载入 AI 识别结果；无记录返回 null（不是空对象 —— 前端据此判断"从未识别过"） */
+    private AiLabelVO loadAiLabel(AuditTask task) {
+        AiLabel label = aiLabelMapper.selectOne(new LambdaQueryWrapper<AiLabel>()
+                .eq(AiLabel::getTargetType, task.getTargetType())
+                .eq(AiLabel::getTargetId, task.getTargetId())
+                .last("LIMIT 1"));
+        if (label == null) {
+            return null;
+        }
+        AiLabelVO vo = new AiLabelVO();
+        vo.setRiskScore(label.getRiskScore());
+        vo.setIsFalsePositive(label.getIsFalsePositive());
+        vo.setLabels(parseLabels(label.getLabels()));
+        return vo;
+    }
+
+    /**
+     * 解析 {@code ai_label.labels} 的 JSON（形如 {@code [{"label":"abuse","score":0.93}]}）。
+     *
+     * <p><b>⚠️ 解析失败不能让详情页 500</b>：AI 结果是<b>参考信息</b>，
+     * 缺了它审核员照样能处置。因此异常时返回空列表并打 warn ——
+     * <b>一条脏 JSON 不该让整个审核台用不了</b>。
+     */
+    private List<AiLabelVO.LabelItem> parseLabels(String json) {
+        List<AiLabelVO.LabelItem> items = new ArrayList<>();
+        if (json == null || json.isBlank()) {
+            return items;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(json);
+            if (root.isArray()) {
+                for (com.fasterxml.jackson.databind.JsonNode node : root) {
+                    AiLabelVO.LabelItem item = new AiLabelVO.LabelItem();
+                    item.setLabel(node.path("label").asText(null));
+                    if (node.hasNonNull("score")) {
+                        item.setScore(new BigDecimal(node.path("score").asText()));
+                    }
+                    items.add(item);
+                }
+            }
+        } catch (Exception e) {
+            log.warn("⭐ ai_label.labels 解析失败（不影响处置）：json={}", json, e);
+        }
+        return items;
+    }
+
+    /** 历史举报（⭐ 刻意不返回 reporterId） */
+    private List<AuditReportVO> loadReports(AuditTask task) {
+        List<Report> reports = reportMapper.selectList(new LambdaQueryWrapper<Report>()
+                .eq(Report::getTargetType, task.getTargetType())
+                .eq(Report::getTargetId, task.getTargetId())
+                .orderByDesc(Report::getCreatedAt));
+        List<AuditReportVO> list = new ArrayList<>(reports.size());
+        for (Report r : reports) {
+            AuditReportVO vo = new AuditReportVO();
+            vo.setReportId(r.getId());
+            vo.setReasonCode(r.getReasonCode());
+            vo.setReasonName(AuditReason.nameOf(r.getReasonCode()));
+            vo.setReasonDetail(r.getReasonDetail());
+            vo.setEvidenceUrls(parseEvidence(r.getEvidenceUrls()));
+            vo.setCreatedAt(r.getCreatedAt());
+            list.add(vo);
+        }
+        return list;
+    }
+
+    /** 解析举报证据 URL 的 JSON 数组；异常时返回空列表 */
+    private List<String> parseEvidence(String json) {
+        List<String> urls = new ArrayList<>();
+        if (json == null || json.isBlank()) {
+            return urls;
+        }
+        try {
+            com.fasterxml.jackson.databind.JsonNode root = objectMapper.readTree(json);
+            if (root.isArray()) {
+                for (com.fasterxml.jackson.databind.JsonNode node : root) {
+                    urls.add(node.asText());
+                }
+            }
+        } catch (Exception e) {
+            log.warn("⭐ report.evidence_urls 解析失败（不影响处置）：json={}", json);
+        }
+        return urls;
+    }
+
+    /** 取内容作者的 userId —— 只经 {@code AuthService} 的两个受控反查入口 */
+    private Long ownerIdOf(AuditTask task) {
+        if (TARGET_POST.equals(task.getTargetType())) {
+            return authService.ownerIdOfPost(task.getTargetId());
+        }
+        if (TARGET_COMMENT.equals(task.getTargetType())) {
+            return authService.ownerIdOfComment(task.getTargetId());
+        }
+        return null;
+    }
+
+    // ==================================================================================
+    //  3.8.3 处置
+    // ==================================================================================
+
+    @Override
+    public AuditHandleResponse handleTask(Long taskId, Long auditorId, AuditHandleRequest request) {
+        // ---- 1. 参数校验（含跨字段条件约束）----
+        String result = normalizeResult(request.getResult());
+        AuditReason reason = requireValidReason(request.getReasonCode());
+        Integer banDays = normalizeBanDays(result, request.getBanDays());
+        String reasonDetail = request.getReasonDetail() == null
+                ? null : request.getReasonDetail().trim();
+
+        // ---- 2. 任务存在性 ----
+        AuditTask task = auditTaskMapper.selectById(taskId);
+        if (task == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "审核任务不存在");
+        }
+
+        // ---- 3. ⭐⭐⭐ 乐观锁：条件更新，受影响行数为 0 说明已被他人处置 ----
+        String reasonText = composeReason(reason.getCode(), reasonDetail);
+        int rows = auditTaskMapper.markDoneIfPending(taskId, result, reasonText, auditorId);
+        if (rows == 0) {
+            throw new BizException(ErrorCode.AUDIT_TASK_HANDLED);
+        }
+
+        // ---- 4. 执行处置动作（内容状态 / 用户状态 / TTL 重算）----
+        String postStatus = applyDisposition(task, result, banDays, reason, reasonDetail);
+
+        // ---- 5. 通知作者（⭐ 失败不回滚处置）----
+        boolean notified = notifyAuthor(task, result, banDays, reason, reasonDetail);
+
+        log.info("审核处置完成：taskId={}, auditorId={}, result={}, reason={}, postStatus={}, notified={}",
+                taskId, auditorId, result, reason.getCode(), postStatus, notified);
+
+        AuditHandleResponse resp = new AuditHandleResponse();
+        resp.setTaskId(taskId);
+        resp.setPostStatus(postStatus);
+        resp.setNotified(notified);
+        resp.setResult(result);
+        return resp;
+    }
+
+    /**
+     * 按 {@code result} 执行处置，返回处置后的内容状态。
+     *
+     * <p><b>⭐ 处置动作与内容状态的映射</b>（文档 3.8.3）：
+     * <table border="1">
+     *   <tr><th>result</th><th>内容</th><th>作者侧</th></tr>
+     *   <tr><td>{@code pass}</td><td>恢复 {@code published}（待审内容变可见）</td><td>无影响</td></tr>
+     *   <tr><td>{@code limit}</td><td>{@code published}（内容可见）</td><td>用户 {@code limited}，新内容不进列表</td></tr>
+     *   <tr><td>{@code block}</td><td>{@code blocked}</td><td>列表移除，作者本人仍可见</td></tr>
+     *   <tr><td>{@code ban}</td><td>{@code blocked} + 用户 {@code muted}/{@code banned}</td><td>无法发帖/评论</td></tr>
+     * </table>
+     *
+     * <p><b>⚠️ 关于 {@code limit} 的实现取舍</b>：{@code post.status} 的取值集合里
+     * <b>没有 {@code limited}</b>（见《接口文档.md》1.4 与 schema 注释），
+     * 因此本项目把"限流"落在<b>用户级</b>（{@code user.status = 'limited'}），
+     * 内容本身保持可见。<b>按内容粒度的"不进首页列表"需要给 post 增加标记列</b>，
+     * 属于表结构变更，未在本次实现 —— 已在接口文档中如实记录。
+     *
+     * <p><b>⭐ TTL 重算（BR-061）</b>：屏蔽时把 {@code destroy_at} 置空以<b>暂停计时</b>
+     * （审核证据不能被 TTL 销毁）；恢复发布时按原 {@code ttl_seconds} 重新计算。
+     */
+    private String applyDisposition(AuditTask task, String result, Integer banDays,
+                                    AuditReason reason, String reasonDetail) {
+        if (!TARGET_POST.equals(task.getTargetType())) {
+            // 评论的处置：只改评论状态（评论没有 TTL、没有图片）
+            if (TARGET_COMMENT.equals(task.getTargetType())) {
+                Comment comment = commentMapper.selectById(task.getTargetId());
+                if (comment != null) {
+                    comment.setStatus(commentStatusFor(result));
+                    commentMapper.updateById(comment);
+                }
+                if ("ban".equals(result)) {
+                    applyBanToAuthor(task, banDays, reason, reasonDetail);
+                }
+                return comment == null ? null : comment.getStatus();
+            }
+            return null;
+        }
+
+        Post post = postMapper.selectById(task.getTargetId());
+        if (post == null) {
+            // ⭐ 内容已不存在（被作者删除）：任务照样标记完成，只是没有内容可改。
+            //    否则这条任务会永远停在队列里，无人能清掉。
+            log.warn("审核处置时内容不存在（可能已被作者删除）：taskId={}, postId={}",
+                    task.getId(), task.getTargetId());
+            return null;
+        }
+
+        String newStatus = post.getStatus();
+        LocalDateTime newDestroyAt = post.getDestroyAt();
+
+        switch (result) {
+            case "pass" -> {
+                // 待审/已屏蔽的内容恢复可见
+                if ("pending".equals(post.getStatus()) || "blocked".equals(post.getStatus())) {
+                    newStatus = "published";
+                }
+                // ⭐ 恢复发布时重算 TTL（此前因屏蔽被置空 = 暂停计时）
+                newDestroyAt = recalcDestroyAt(post, post.getCreatedAt());
+            }
+            case "limit" -> {
+                if ("pending".equals(post.getStatus())) {
+                    newStatus = "published";
+                }
+                newDestroyAt = recalcDestroyAt(post, post.getCreatedAt());
+                // ⭐ 内容级"不进首页列表"需要 post 增加标记列（本表没有）——
+                //    因此落在用户级：该用户被限流
+                applyLimitToAuthor(post);
+            }
+            case "block" -> {
+                newStatus = "blocked";
+                // ⭐ 暂停 TTL：审核证据不能被 TTL 销毁（BR-061）
+                newDestroyAt = null;
+            }
+            case "ban" -> {
+                newStatus = "blocked";
+                newDestroyAt = null;
+                applyBanToAuthor(task, banDays, reason, reasonDetail);
+            }
+            default -> log.warn("未知处置结果：{}", result);
+        }
+
+        // ⭐⭐⭐ 必须用 UpdateWrapper 显式 set，**不能用 updateById**：
+        //    MyBatis-Plus 的 updateById 默认策略是 FieldStrategy.NOT_NULL ——
+        //    **值为 null 的字段会被直接跳过、不写进 SQL**。
+        //    于是 `post.setDestroyAt(null)` 看起来"暂停了 TTL"，
+        //    实际库里 destroy_at 原封不动，内容仍会被 TTL 任务销毁。
+        //    这类"赋值成功、却没落库"的问题不会报错，只能靠测试发现
+        //    （本类第一版就是这样，block 用例直接失败）。
+        postMapper.update(null, new LambdaUpdateWrapper<Post>()
+                .eq(Post::getId, post.getId())
+                .set(Post::getStatus, newStatus)
+                .set(Post::getDestroyAt, newDestroyAt));
+        return newStatus;
+    }
+
+    /** 评论状态映射：只有 {@code block}/{@code ban} 让评论不可见 */
+    private String commentStatusFor(String result) {
+        return switch (result) {
+            case "pass", "limit" -> "published";
+            default -> "blocked";
+        };
+    }
+
+    /**
+     * 重算 {@code destroy_at}。
+     *
+     * <p>{@code ttl_seconds = 0} 表示永不过期（配置为"不销毁"），此时返回 {@code null}。
+     */
+    private LocalDateTime recalcDestroyAt(Post post, LocalDateTime base) {
+        Integer ttl = post.getTtlSeconds();
+        if (ttl == null || ttl <= 0) {
+            return null;
+        }
+        LocalDateTime from = base == null ? LocalDateTime.now() : base;
+        return from.plusSeconds(ttl);
+    }
+
+    /** 对内容作者执行禁言/封禁 */
+    private void applyBanToAuthor(AuditTask task, Integer banDays,
+                                  AuditReason reason, String reasonDetail) {
+        Post post = TARGET_POST.equals(task.getTargetType())
+                ? postMapper.selectById(task.getTargetId()) : null;
+        Long ownerId = post != null && post.getAnonymousIdentityId() != null
+                ? authService.ownerIdOfPost(post.getId())
+                : ownerIdOf(task);
+        if (ownerId == null) {
+            log.warn("⭐ 无法确定内容作者，跳过账号处置（内容处置已完成）：taskId={}", task.getId());
+            return;
+        }
+        String reasonText = composeReason(reason.getCode(), reasonDetail);
+        int days = banDays == null ? 0 : banDays;
+        // ⭐⭐ 委托给 UserSanctionService —— 本类**不持有 UserMapper**，
+        //    这是「审核端零身份泄露」最硬的一道防线（拿不到 user 表就写不出泄露代码）。
+        //    把"改账号状态"关进一个职责单一的服务，比给审核模块开白名单好得多：
+        //    白名单一开，将来往审核服务里塞任何 user 查询都不会再被测试拦住。
+        if (days == 0) {
+            userSanctionService.banPermanently(ownerId, reasonText);
+        } else {
+            userSanctionService.mute(ownerId, days, reasonText);
+        }
+    }
+
+    /**
+     * 对该内容的作者执行限流（{@code user.status = 'limited'}）。
+     *
+     * <p><b>⚠️ 为什么限流落在"用户级"</b>：{@code post.status} 的取值集合里
+     * <b>没有 {@code limited}</b>（见《接口文档.md》1.4 与 schema 注释）。
+     * 按内容粒度的"不进首页列表"需要给 post 增加标记列 —— 属于表结构变更，本次未做。
+     * 因此这里限流的是<b>账号</b>，内容本身仍可见。已在接口文档中如实记录该取舍。
+     */
+    private void applyLimitToAuthor(Post post) {
+        if (post.getAnonymousIdentityId() == null) {
+            return;
+        }
+        Long ownerId = authService.ownerIdOfPost(post.getId());
+        if (ownerId == null) {
+            return;
+        }
+        userSanctionService.limit(ownerId);
+    }
+
+    /**
+     * 通知作者（{@code notification.type = 'audit'}）。
+     *
+     * <p><b>⭐⭐ 通知失败不让处置回滚</b>：处置是终局动作 ——
+     * 不能因为通知表故障就把违规内容留在线上。
+     * 因此 catch 住异常，返回 {@code false}，<b>由前端提示"未通知到，请人工补通知"</b>。
+     *
+     * <p><b>⭐ 通知内容必须含理由</b>（BR-033）：作者必须知道"为什么"。
+     * 不含理由的处置是治理机制里最伤信任的做法。
+     *
+     * <p><b>⚠️ 通知里不能出现任何他人身份信息</b>（{@code notification.content} 的
+     * schema 注释已写明）—— 它只说"你的内容被屏蔽了，原因：…"。
+     */
+    private boolean notifyAuthor(AuditTask task, String result, Integer banDays,
+                                 AuditReason reason, String reasonDetail) {
+        try {
+            Long ownerId = ownerIdOf(task);
+            if (ownerId == null) {
+                log.warn("⭐ 无法确定作者，通知未发送（处置已完成）：taskId={}", task.getId());
+                return false;
+            }
+            String reasonText = reason.getName()
+                    + (reasonDetail == null || reasonDetail.isBlank() ? "" : "（" + reasonDetail + "）");
+
+            String title;
+            String content;
+            switch (result) {
+                case "pass" -> {
+                    title = "你的内容已通过审核";
+                    content = "你发布的内容已通过审核，现已正常展示。";
+                }
+                case "limit" -> {
+                    title = "你的内容已被限流";
+                    content = "你发布的内容已被限流，暂时不会出现在首页列表中。原因：" + reasonText;
+                }
+                case "block" -> {
+                    title = "你的内容已被屏蔽";
+                    content = "你发布的内容已被屏蔽。原因：" + reasonText;
+                }
+                default -> {
+                    int days = banDays == null ? 0 : banDays;
+                    title = days == 0 ? "你的账号已被封禁" : "你的账号已被禁言 " + days + " 天";
+                    content = days == 0
+                            ? "你的账号已被永久封禁，仅可登录查看。原因：" + reasonText
+                            : "你的账号已被禁言 " + days + " 天，期间无法发布内容。原因：" + reasonText;
+                }
+            }
+
+            Notification n = new Notification();
+            n.setUserId(ownerId);
+            n.setType("audit");
+            n.setTitle(title);
+            n.setContent(content);
+            n.setTargetType(task.getTargetType());
+            n.setTargetId(task.getTargetId());
+            n.setIsRead(false);
+            notificationMapper.insert(n);
+            return true;
+        } catch (Exception e) {
+            log.error("⭐ 处置后通知作者失败（处置已完成，不回滚）：taskId={}", task.getId(), e);
+            return false;
+        }
+    }
+
+    // ==================================================================================
+    //  处置参数校验与理由编解码
+    // ==================================================================================
+
+    /**
+     * 组装存库的理由文本：{@code reasonCode|reasonDetail}。
+     *
+     * <p><b>⭐ 为什么把 code 与 detail 存在同一列</b>：{@code audit_task.reason}
+     * 只有一列（{@code VARCHAR(500)}）。用 {@code |} 分隔可让详情页拆开回显，
+     * 且 code 在首位便于按理由统计（{@code LIKE 'abuse|%'}）。
+     *
+     * <p><b>⚠️ 分隔符用 {@code |} 而不是中文标点</b>：admin 可能输入全角字符，
+     * 用 ASCII 分隔符更不易与内容冲突。
+     */
+    private String composeReason(String code, String detail) {
+        String d = detail == null ? "" : detail.replace("|", "/");
+        return d.isEmpty() ? code : code + "|" + d;
+    }
+
+    /** 拆分 {@code reason} 为 {@code [code, detail]} */
+    private String[] splitReason(String reason) {
+        if (reason == null || reason.isBlank()) {
+            return new String[]{null, null};
+        }
+        int idx = reason.indexOf('|');
+        if (idx < 0) {
+            return new String[]{reason, null};
+        }
+        String detail = reason.substring(idx + 1);
+        return new String[]{reason.substring(0, idx), detail.isBlank() ? null : detail};
+    }
+
+    private String normalizeResult(String result) {
+        if (result == null || result.isBlank()) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "请选择处置结果");
+        }
+        String v = result.trim();
+        if (AuditResult.fromCode(v) == null) {
+            throw new BizException(ErrorCode.PARAM_ERROR,
+                    "处置结果只能是 pass / limit / block / ban");
+        }
+        return v;
+    }
+
+    private AuditReason requireValidReason(String code) {
+        if (code == null || code.isBlank()) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "请选择处置理由");
+        }
+        AuditReason reason = AuditReason.fromCode(code.trim());
+        if (reason == null) {
+            // ⭐ 指明"可用取值"：审核员看到的错误提示要能自我纠正
+            throw new BizException(ErrorCode.PARAM_ERROR,
+                    "处置理由取值非法：" + code.trim() + "（见 GET /audit/reasons）");
+        }
+        return reason;
+    }
+
+    /**
+     * 校验并归一化禁言天数 —— <b>跨字段条件约束</b>，注解做不到，只能在这里做。
+     *
+     * <p>规则：{@code result = ban} 时必填，取值 0（永久）或 1~365；
+     * 非 {@code ban} 时忽略该字段（避免"通过审核却顺手填了天数"造成误解）。
+     */
+    private Integer normalizeBanDays(String result, Integer banDays) {
+        if (!"ban".equals(result)) {
+            return null;
+        }
+        if (banDays == null) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "封禁时必须指定禁言天数（0 表示永久）");
+        }
+        if (banDays < 0 || banDays > 365) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "禁言天数只能是 0（永久）或 1~365");
+        }
+        return banDays;
     }
 }

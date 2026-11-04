@@ -11,12 +11,14 @@ import com.campus.treehole.dto.request.LoginRequest;
 import com.campus.treehole.dto.request.RegisterRequest;
 import com.campus.treehole.dto.response.LoginResponse;
 import com.campus.treehole.entity.AnonymousIdentity;
+import com.campus.treehole.entity.Comment;
 import com.campus.treehole.entity.Post;
 import com.campus.treehole.entity.User;
 import com.campus.treehole.enums.IdentityScope;
 import com.campus.treehole.enums.UserRole;
 import com.campus.treehole.enums.UserStatus;
 import com.campus.treehole.mapper.AnonymousIdentityMapper;
+import com.campus.treehole.mapper.CommentMapper;
 import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.mapper.UserMapper;
 import com.campus.treehole.security.JwtUtil;
@@ -68,6 +70,7 @@ public class AuthServiceImpl implements AuthService {
     /** ⭐ 匿名身份相关 —— 只在 {@link #getOrCreateIdentity} 里使用（三条硬规则的唯一实现处） */
     private final AnonymousIdentityMapper identityMapper;
     private final PostMapper postMapper;
+    private final CommentMapper commentMapper;
 
     /**
      * 注册 —— 对应 {@code POST /auth/register}（3.1.1）。
@@ -377,6 +380,34 @@ public class AuthServiceImpl implements AuthService {
             return null;
         }
         AnonymousIdentity identity = identityMapper.selectById(post.getAnonymousIdentityId());
+        return identity == null ? null : identity.getUserId();
+    }
+
+    /**
+     * 反查某条评论的作者用户 ID —— 「匿名身份 → 真实用户」的**第二个受控入口**。
+     *
+     * <p><b>⭐⭐ 为什么与 {@link #ownerIdOfPost} 一样坚持"两次主键查询"而不用 JOIN</b>：
+     * 用 JOIN 虽然少一次往返，但会让"反查"看起来像一次普通的表关联查询，
+     * <b>反而淡化了它是一次敏感操作的事实</b>。
+     * 反查是匿名性的<b>唯一出口</b>，出口越少、越显眼越好。
+     *
+     * <p><b>⚠️ 只服务处置流程</b>（审核处置要给作者发通知 / 执行封禁），
+     * 绝不用于展示 —— 审核出参里没有 {@code userId}，那由 {@code AuditPostVO} 结构保证。
+     *
+     * <p><b>⚠️ 返回 {@code null} 不是错误</b>：评论可能已被逻辑删除
+     * （{@code @TableLogic} 会让 {@code selectById} 查不到），
+     * 此时处置仍应继续，只是通知发不出去（{@code notified=false}）。
+     */
+    @Override
+    public Long ownerIdOfComment(Long commentId) {
+        if (commentId == null) {
+            return null;
+        }
+        Comment comment = commentMapper.selectById(commentId);
+        if (comment == null || comment.getAnonymousIdentityId() == null) {
+            return null;
+        }
+        AnonymousIdentity identity = identityMapper.selectById(comment.getAnonymousIdentityId());
         return identity == null ? null : identity.getUserId();
     }
 

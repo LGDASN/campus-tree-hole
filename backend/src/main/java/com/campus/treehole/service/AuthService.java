@@ -169,4 +169,32 @@ public interface AuthService {
      * @return 该帖所属用户 ID；无法确定时返回 {@code null}
      */
     Long ownerIdOfPost(Long postId);
+
+    /**
+     * 反查某条**评论**的作者用户 ID。
+     *
+     * <p><b>⭐ 为什么需要它、且必须走这里</b>：
+     * 审核处置要给作者发通知，就必须知道"通知谁"；
+     * 而 {@code comment} 表里只有 {@code anonymous_identity_id}，没有 {@code user_id}
+     * （匿名隔离的设计要求）。因此必须经身份表反查。
+     *
+     * <p><b>⭐⭐ 这与 {@link #ownerIdOfPost} 是同一条纪律的延伸</b>：
+     * 「匿名身份 → 真实用户」的反查<b>只允许在两个受控入口里发生</b>，
+     * 其他任何地方都不该自己写"identity → user"的查询。
+     * 理由：<b>反查是匿名性的唯一出口</b>，出口越多越难守；
+     * 只有一处/两处受控入口时，代码评审只需要看这两个方法。
+     *
+     * <p><b>⚠️ 它只用于"处置流程"（发通知、执行封禁），
+     * 绝不用于"展示"</b> —— 审核员看到的内容里没有 userId，
+     * 这是 {@code AuditPostVO} 用结构保证的。
+     *
+     * <p><b>⚠️ 已知边界</b>：返回 {@code null} 表示无法确定（评论已逻辑删除、
+     * 身份记录缺失、数据不一致）。调用方应<b>照常完成处置</b>，
+     * 只是把通知标记为未发送（{@code notified=false}）——
+     * <b>不能因为"通知不到"就放弃处置</b>，那会让违规内容留在线上。
+     *
+     * @param commentId 评论 ID
+     * @return 评论所属用户 ID；无法确定时返回 {@code null}
+     */
+    Long ownerIdOfComment(Long commentId);
 }
