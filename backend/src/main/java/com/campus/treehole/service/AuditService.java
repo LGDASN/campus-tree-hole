@@ -4,7 +4,10 @@ import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.AuditHandleRequest;
 import com.campus.treehole.dto.response.AuditHandleResponse;
 import com.campus.treehole.dto.response.AuditTaskDetailResponse;
+import com.campus.treehole.dto.response.AuditReasonResponse;
 import com.campus.treehole.dto.response.AuditTaskResponse;
+
+import java.util.List;
 
 /**
  * 审核服务（《接口文档.md》3.8）—— 治理闭环的核心。
@@ -92,4 +95,26 @@ public interface AuditService {
      *         {@code 10001} 结果/理由非法、{@code ban} 缺 {@code banDays}
      */
     AuditHandleResponse handleTask(Long taskId, Long auditorId, AuditHandleRequest request);
+
+    /**
+     * 处置理由模板列表 —— {@code GET /audit/reasons}（3.8.4）。
+     *
+     * <p><b>⭐ 为什么做成模板而不是让审核员自由填写</b>（文档 3.8.4）：
+     * 自由文本会导致三种问题：
+     * <ol>
+     *   <li>作者收到的理由<b>表述不一</b>，难以理解</li>
+     *   <li><b>无法按理由统计</b>（"屏蔽原因分布"这类治理看板做不出来）</li>
+     *   <li>审核员写理由耗时，<b>于是倾向于随便填</b></li>
+     * </ol>
+     *
+     * <p><b>⭐ 为什么由后端返回而不是前端写死</b>：
+     * 便于运营调整口径。若前端各写一份，两端迟早不一致 ——
+     * 而理由会<b>同步发给作者</b>，前后端说法不同会直接伤害用户信任。
+     *
+     * <p><b>⚠️ 本接口是只读的</b>：不记 {@code operation_log}
+     * （审核员每次打开处置面板都会调它，记日志会把审计表刷满）。
+     *
+     * @return 模板列表（顺序固定，前端按返回顺序渲染）
+     */
+    List<AuditReasonResponse> listReasons();
 }

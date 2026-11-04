@@ -5,6 +5,7 @@ import com.campus.treehole.entity.Notification;
 import com.campus.treehole.dto.request.AuditHandleRequest;
 import com.campus.treehole.dto.response.AiLabelVO;
 import com.campus.treehole.dto.response.AuditHandleResponse;
+import com.campus.treehole.dto.response.AuditReasonResponse;
 import com.campus.treehole.dto.response.AuditPostVO;
 import com.campus.treehole.dto.response.AuditReportVO;
 import com.campus.treehole.dto.response.AuditTaskDetailResponse;
@@ -969,5 +970,34 @@ public class AuditServiceImpl implements AuditService {
             throw new BizException(ErrorCode.PARAM_ERROR, "禁言天数只能是 0（永久）或 1~365");
         }
         return banDays;
+    }
+
+    // ==================================================================================
+    //  3.8.4 处置理由模板
+    // ==================================================================================
+
+    /**
+     * 处置理由模板列表。
+     *
+     * <p><b>⭐ 数据源就是 {@code AuditReason} 枚举</b> —— 与处置校验
+     * （{@code handleTask} 里的 {@code requireValidReason}）<b>是同一份定义</b>。
+     *
+     * <p><b>⚠️ 这一点很重要</b>：如果接口返回的模板与处置时接受的编码来自两处，
+     * 就会出现「面板上能选的理由，提交时却报非法」这种最难查的问题 ——
+     * 而它<b>不会让任何测试失败</b>（两边各自都"对"）。
+     * 共用枚举从结构上消除了这种可能。
+     *
+     * <p><b>⚠️ 顺序即 {@code AuditReason.values()} 的声明顺序</b>：
+     * 常规理由在前、{@code pointing}（点名挂人，合规红线）与 {@code other} 在后，
+     * 是刻意安排的 —— 审核员扫一眼就能找到红线项，不必在列表里找。
+     */
+    @Override
+    public List<AuditReasonResponse> listReasons() {
+        AuditReason[] all = AuditReason.values();
+        List<AuditReasonResponse> list = new ArrayList<>(all.length);
+        for (AuditReason r : all) {
+            list.add(new AuditReasonResponse(r.getCode(), r.getName()));
+        }
+        return list;
     }
 }

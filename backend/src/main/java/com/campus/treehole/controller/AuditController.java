@@ -3,6 +3,7 @@ package com.campus.treehole.controller;
 import com.campus.treehole.common.annotation.LogOperation;
 import com.campus.treehole.dto.request.AuditHandleRequest;
 import com.campus.treehole.dto.response.AuditHandleResponse;
+import com.campus.treehole.dto.response.AuditReasonResponse;
 import com.campus.treehole.dto.response.AuditTaskDetailResponse;
 import com.campus.treehole.security.UserContext;
 import jakarta.validation.Valid;
@@ -19,6 +20,8 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
+
+import java.util.List;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
@@ -132,6 +135,42 @@ public class AuditController {
         return Result.success(auditService.getTaskDetail(id));
     }
 
+    /**
+     * 处置理由模板 —— {@code GET /audit/reasons}（3.8.4）。
+     *
+     * <p><b>⭐ 本接口<b>不</b>标 {@code @LogOperation}</b>：它是只读的字典查询。
+     * 审核员每次打开处置面板都会调它 ——
+     * 若也记日志，光是"打开面板"就能把审计表刷满，
+     * <b>真正需要追溯的处置记录反而被淹没</b>。
+     */
+    @Operation(summary = "处置理由模板",
+            description = """
+                    返回处置理由模板列表，供审核员在处置时选择（也便于统一口径与统计）。
+
+                    **⭐ 为什么做成模板而不是让审核员自由填写**：
+                    ① 作者收到的理由**表述不一**，难以理解；
+                    ② **无法按理由统计**（「屏蔽原因分布」这类治理看板做不出来）；
+                    ③ 审核员写理由耗时，**于是倾向于随便填**。
+
+                    **⭐ `pointing`（点名/挂人）单独一条**：
+                    指向特定个人的点名内容是本项目的合规红线
+                    （BR-071，依据《网络暴力信息治理规定》第 19 条与「清朗」专项行动），
+                    **必须是显式的处置理由** ——
+                    若只能选「其他」，这类内容在治理统计里就消失了。
+
+                    **⭐ 模板由后端返回而非前端写死**：便于运营调整口径。
+                    若前后端各写一份，两端迟早不一致 ——
+                    而理由会**同步发给作者**，前后端说法不同会直接伤害用户信任。
+
+                    **⚠️ 本接口是只读的**：不记 `operation_log`
+                    （审核员每次打开处置面板都会调它，记日志会把审计表刷满）。
+
+                    **错误码**：`10003`（非审核员）。
+                    """)
+    @GetMapping("/audit/reasons")
+    public Result<List<AuditReasonResponse>> listReasons() {
+        return Result.success(auditService.listReasons());
+    }
     /**
      * 处置 —— {@code POST /audit/tasks/{id}/handle}（3.8.3）。
      *
