@@ -3,6 +3,8 @@ package com.campus.treehole.controller;
 import com.campus.treehole.common.annotation.LogOperation;
 import com.campus.treehole.common.result.PageResult;
 import com.campus.treehole.common.result.Result;
+import com.campus.treehole.dto.request.WordTestRequest;
+import com.campus.treehole.dto.response.WordTestResponse;
 import com.campus.treehole.dto.request.WordSaveRequest;
 import com.campus.treehole.dto.response.WordResponse;
 import com.campus.treehole.dto.response.WordSaveResponse;
@@ -176,5 +178,55 @@ public class WordController {
     @DeleteMapping("/words/{id}")
     public Result<WordSaveResponse> deleteWord(@PathVariable Long id) {
         return Result.success(wordService.deleteWord(id));
+    }
+
+    /**
+     * 词条匹配测试 —— {@code POST /words/test}（3.9.5）。
+     *
+     * <p><b>⚠️ 本接口<b>不</b>标 {@code @LogOperation}</b>：它是<b>只读</b>的调试操作，
+     * 不改变任何数据。若也记 {@code EDIT_WORD}，审计日志会被"管理员试了 50 次词"
+     * 淹没，而<b>真正需要追溯的变更反而找不到了</b>。
+     *
+     * <p><b>⚠️ 路由顺序</b>：{@code POST /words/test} 与 {@code POST /words}（新增）不冲突
+     * （后者无路径段）；但与本类的 {@code PUT/DELETE /words/{id}} 路径形态相近。
+     * Spring 的路径匹配中<b>字面量段优先于路径变量</b>，因此 {@code /words/test}
+     * 不会被 {@code /{id}} 抢走。测试里有专门用例守着这一点。
+     */
+    @Operation(summary = "词条匹配测试",
+            description = """
+                    输入一段文本，返回命中的词条、分类、动作与位置。
+                    用于验证词库效果、调试变体规则、排查误伤。
+
+                    **⭐⭐ `normalizedText` 是本接口最有价值的部分**：
+                    变体归一化会把文本改写（全角转半角、去间隔符、转小写），
+                    管理员**只有看到归一化后的文本，才能理解「为什么这个词被命中了」**。
+                    否则会出现「我测的文本里明明没有这个词，怎么命中了」的困惑。
+
+                    例：输入 `傻*逼` → `normalizedText` 显示 `傻逼`、`matchedForm` 显示 `傻逼`
+                    —— 管理员立刻明白是**间隔符被去掉了**。
+
+                    **⭐ `matchType` 字段（本实现补充）**：区分
+                    `contains` / `exact` / `regex`（字面命中）与 `pinyin`（拼音变体命中）。
+                    两者的处置规则**完全不同**：拼音命中的动作被限制在人工复核以内
+                    （谐音只记 `log`）。若不能区分，管理员会以为「词条配错了」，
+                    实际是「拼音命中被降级了」。
+
+                    **⭐ `wordVersion` 字段（本实现补充）**：回答「这次测试用的是哪一版词库」。
+                    刚加完词却测不出命中时，第一个要排除的就是「内存词库还没被替换」。
+
+                    **`finalAction` 取所有命中里最严重的动作**：若同时命中 `replace` 和 `intercept`，
+                    最终动作是 `intercept`。**严重度：`reject` > `intercept` > `replace` > `log`。**
+
+                    **`costMs` 顺带测性能**：正常应在 50ms 内；可能为 `0`（表示不足 1ms，是诚实的）。
+
+                    **⚠️ 本接口只读**：不落库、**不影响 `hitCount`** ——
+                    测试不该污染统计，否则反复调试会把某词的命中数刷高，
+                    让「命中次数」这个优化依据失真。
+
+                    **错误码**：`10001`（文本为空或超 2000 字）。
+                    """)
+    @PostMapping("/words/test")
+    public Result<WordTestResponse> testWord(@Valid @RequestBody WordTestRequest request) {
+        return Result.success(wordService.testWord(request.getText()));
     }
 }

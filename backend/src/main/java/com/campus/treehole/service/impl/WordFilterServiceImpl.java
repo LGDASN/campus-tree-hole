@@ -400,6 +400,17 @@ public class WordFilterServiceImpl implements WordFilterService {
     }
 
     /**
+     * 取紧凑拼音形式 —— 供管理端解释「为什么拼音命中了」。
+     *
+     * <p>见接口注释：把「拼音怎么转换」这个实现细节收敛在引擎内部，
+     * 业务代码不必（也不该）直接依赖 {@code PinyinConverter}。
+     */
+    @Override
+    public String pinyinFormOf(String text) {
+        return PinyinConverter.toCompactPinyin(text);
+    }
+
+    /**
      * 当前生效的词条列表。
      *
      * <p><b>⭐ 直接取自快照</b>（{@code loadedWords()}）而不是另一个缓存字段 ——

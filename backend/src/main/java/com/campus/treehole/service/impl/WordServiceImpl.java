@@ -6,6 +6,9 @@ import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
 import com.campus.treehole.common.result.PageResult;
 import com.campus.treehole.dto.request.WordSaveRequest;
+import com.campus.treehole.dto.response.WordTestResponse;
+import com.campus.treehole.filter.MatchResult;
+import com.campus.treehole.dto.response.WordCheckResult;
 import com.campus.treehole.dto.response.WordResponse;
 import com.campus.treehole.dto.response.WordSaveResponse;
 import com.campus.treehole.entity.SensitiveWord;
@@ -67,6 +70,9 @@ public class WordServiceImpl implements WordService {
     /** 分页默认 / 最大条数 */
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 100;
+
+    /** 词条测试文本上限（与帖子正文一致，见 WordTestRequest 的说明） */
+    private static final int MAX_TEST_TEXT_LENGTH = 2000;
 
     /** 允许的匹配方式（与 {@code WordSaveRequest.matchType} 的校验保持一致） */
     private static final List<String> ALLOWED_MATCH_TYPES = List.of("exact", "contains", "regex");
@@ -244,6 +250,94 @@ public class WordServiceImpl implements WordService {
 
         sensitiveWordMapper.deleteById(id);
         return reloadAndBuild(id);
+    }
+
+    // ==================================================================================
+    //  3.9.5 词条匹配测试
+    // ==================================================================================
+
+    /**
+     * 词条匹配测试 —— {@code POST /words/test}（3.9.5）。
+     *
+     * <p><b>⭐⭐ 必须走 {@code WordFilterService.test()}，不许自己拼检测</b>：
+     * 这个接口的全部价值在于「<b>测出来的结果 = 线上真实判定</b>」。
+     * 若这里另写一条检测路径（哪怕"看起来一样"），
+     * 一旦两边有任何细节分叉（归一化顺序、exact 语义、拼音降级……），
+     * 管理员就会照着<b>错误的结论</b>去调词库 —— <b>调试工具反过来误导人，比没有更糟</b>。
+     *
+     * <p><b>⭐⭐ 只读：不落库、不改 {@code hitCount}</b>。
+     * 「测试」不该污染统计，否则反复调试的管理员会把某词的命中数刷高，
+     * 让"命中次数"这个优化依据失真。
+     * <b>注意：{@code WordFilterService} 本身从不写 hitCount</b>
+     * （命中统计的写入是另一条独立路径），所以这里天然满足；
+     * 但仍需在测试中<b>断言</b>这一点，防止将来有人给检测加上"顺手统计"。
+     */
+    @Override
+    public WordTestResponse testWord(String text) {
+        if (text == null || text.isBlank()) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "请输入待测试文本");
+        }
+        if (text.length() > MAX_TEST_TEXT_LENGTH) {
+            throw new BizException(ErrorCode.PARAM_ERROR,
+                    "待测试文本不能超过 " + MAX_TEST_TEXT_LENGTH + " 字");
+        }
+
+        // ⭐ 计时只包住检测本身（不含 DTO 组装），否则 costMs 会偏大、失去参考价值
+        long startNanos = System.nanoTime();
+        WordCheckResult result = wordFilterService.test(text);
+        long costMs = Math.round((System.nanoTime() - startNanos) / 1_000_000.0);
+
+        WordTestResponse resp = new WordTestResponse();
+        resp.setNormalizedText(result.getNormalizedText());
+        resp.setMatched(!result.isClean());
+        resp.setFinalAction(result.getAction());
+        resp.setCostMs(costMs);
+        resp.setWordVersion(result.getWordVersion());
+
+        List<WordTestResponse.MatchItem> items = new ArrayList<>();
+        String normalized = result.getNormalizedText() == null ? "" : result.getNormalizedText();
+        for (MatchResult m : result.getMatches()) {
+            WordTestResponse.MatchItem item = new WordTestResponse.MatchItem();
+            item.setWord(m.word());
+            item.setMatchType(m.matchType());
+            item.setCategory(m.category());
+            item.setAction(m.action());
+            item.setStart(m.start());
+            item.setEnd(m.end());
+            item.setMatchedForm(matchedFormOf(m, normalized));
+            items.add(item);
+        }
+        resp.setMatches(items);
+        return resp;
+    }
+
+    /**
+     * 计算「文本中实际命中的片段」。
+     *
+     * <p><b>⭐⭐ 这个字段是理解归一化的关键</b>：
+     * 词条是「傻逼」，用户输入「傻*逼」→ 归一化后文本里是「傻逼」，
+     * 因此 {@code matchedForm = "傻逼"}，而 {@code word = "傻逼"}` ——
+     * 两者一致，管理员据此明白"间隔符被去掉了"。
+     *
+     * <p><b>⚠️ 拼音命中没有原文位置</b>（{@code start = -1}）：
+     * 此时返回<b>该词条的紧凑拼音</b>（如 {@code jiaweixin}），
+     * 明确告诉管理员"是以拼音形式命中的"，
+     * 而不是编一个看似合理的下标。
+     *
+     * @param m          命中
+     * @param normalized 归一化后的文本（{@code m.start()/end()} 下标所属的字符串）
+     */
+    private String matchedFormOf(MatchResult m, String normalized) {
+        if (m.start() < 0 || m.end() < 0) {
+            // 拼音命中：位置不可对应原文，用"词条的拼音形式"作为说明
+            return wordFilterService.pinyinFormOf(m.word());
+        }
+        int start = Math.max(0, m.start());
+        int end = Math.min(normalized.length(), m.end());
+        if (start >= end) {
+            return normalized.substring(start, end);
+        }
+        return normalized.substring(start, end);
     }
 
     // ==================================================================================

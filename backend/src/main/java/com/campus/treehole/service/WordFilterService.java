@@ -80,6 +80,28 @@ public interface WordFilterService {
     int currentPinyinWordCount();
 
     /**
+     * 取某个词条（或任意文本）的**紧凑拼音形式** —— 用于管理端解释「为什么拼音命中了」。
+     *
+     * <p><b>⭐ 为什么这个方法属于本接口，而不是让调用方直接用 {@code PinyinConverter}</b>
+     *
+     * <p>「拼音怎么转换」是<b>引擎的实现细节</b>（用空格分隔、去空格、字表覆盖范围……）。
+     * 若管理端代码直接调 {@code PinyinConverter}，就绕过了统一入口 ——
+     * 而"绕开统一入口"正是本项目 {@code WordFilterSingleEntryTest} 规则②要禁止的事。
+     *
+     * <p>本方法把这件事<b>收敛回接口</b>：调用方只表达"我要这个词的拼音形式"，
+     * 不关心它是怎么算出来的。将来拼音实现换成完整字表/第三方库，
+     * 调用方一行都不用改。
+     *
+     * <p><b>⚠️ 返回的是"匹配用的形式"</b>（无空格、小写），
+     * 与 {@code POST /words/test}（3.9.5）里 {@code matchedForm} 对拼音命中的展示一致 ——
+     * 管理员据此能把"命中的拼音"与"词条的拼音"直接对照。
+     *
+     * @param text 词条或文本（{@code null} 返回空串）
+     * @return 紧凑拼音（去掉空格）；未收录的字原样保留
+     */
+    String pinyinFormOf(String text);
+
+    /**
      * 取当前生效的词条快照（管理端列表 / 导出用）。
      *
      * <p><b>⚠️ 返回的是内存快照，不是数据库实时查询</b>：

@@ -4,6 +4,7 @@ import com.campus.treehole.common.result.PageResult;
 import com.campus.treehole.dto.request.WordSaveRequest;
 import com.campus.treehole.dto.response.WordResponse;
 import com.campus.treehole.dto.response.WordSaveResponse;
+import com.campus.treehole.dto.response.WordTestResponse;
 
 /**
  * 敏感词库管理服务（《接口文档.md》3.9.1~3.9.4）。
@@ -92,4 +93,24 @@ public interface WordService {
      * @throws com.campus.treehole.common.exception.BizException {@code 10004} 词条不存在
      */
     WordSaveResponse deleteWord(Long id);
+
+    /**
+     * 词条匹配测试 —— {@code POST /words/test}（3.9.5）。
+     *
+     * <p><b>⭐⭐ 本接口只读：不落库、不影响 {@code hitCount}</b>（文档明确要求）。
+     * 「测试」不该污染统计 —— 否则一个反复调试的管理员会把某词的命中数刷到很高，
+     * 让"命中次数"这个优化依据失真。
+     *
+     * <p><b>⭐ 必须返回 {@code normalizedText}</b>：变体归一化会改写文本，
+     * 管理员只有看到归一化结果才能理解"为什么这个词被命中了"。
+     *
+     * <p><b>⚠️ 实现上必须走 {@code WordFilterService.test()}，
+     * 不许自己拼一套检测</b> —— 否则测出来的结果与线上真实判定不一致，
+     * 那这个调试工具<b>反而会误导人</b>。
+     *
+     * @param text 待测试文本（1~2000 字）
+     * @return 归一化文本、命中明细、最终动作、耗时、词库版本
+     * @throws com.campus.treehole.common.exception.BizException {@code 10001} 文本为空或超长
+     */
+    WordTestResponse testWord(String text);
 }
