@@ -98,6 +98,10 @@ class WordFilterSingleEntryTest {
     static {
         MAPPER_INJECTION_ALLOWED.put("WordFilterServiceImpl.java",
                 "唯一读词库构建自动机的类。这是本约束的主体，其他所有检测都必须经过它");
+        MAPPER_INJECTION_ALLOWED.put("WordServiceImpl.java",
+                "词库的**写入口**（3.9.1~3.9.4 增删改查）。它必须直接读写 sensitive_word 才能维护词库，"
+                        + "但**绝不做任何匹配判断** —— 「内容是否违规」仍只由 WordFilterService.check 决定。"
+                        + "且它的每次写操作都会触发 reload()，保证内存词库与库一致");
     }
 
     /**
@@ -142,7 +146,7 @@ class WordFilterSingleEntryTest {
     void sensitiveWordMapperOnlyInjectedByWhitelist() throws IOException {
         List<String> violations = new ArrayList<>();
         for (Path file : mainJavaFiles()) {
-            String text = read(file);
+            String text = readCode(file);
             // 只看「注入」而非「提及」：字段声明或构造参数里有该类型
             if (!text.contains("SensitiveWordMapper")) {
                 continue;
@@ -187,7 +191,7 @@ class WordFilterSingleEntryTest {
             if (ENGINE_INTERNALS_ALLOWED.containsKey(name)) {
                 continue;
             }
-            String text = read(file);
+            String text = readCode(file);
             for (String internal : internals) {
                 if (text.contains(internal)) {
                     violations.add(name + " → " + internal);
@@ -217,7 +221,8 @@ class WordFilterSingleEntryTest {
 
         for (Path file : mainJavaFiles()) {
             String name = file.getFileName().toString();
-            List<String> lines = Files.readAllLines(file, StandardCharsets.UTF_8);
+            // ⭐ 剥离注释：被注释掉的 setContent 不算真实写入
+            List<String> lines = readCodeLines(file);
             String wholeText = String.join("\n", lines);
 
             for (int i = 0; i < lines.size(); i++) {
@@ -279,7 +284,7 @@ class WordFilterSingleEntryTest {
     void severityOrderDefinedExactlyOnce() throws IOException {
         List<String> definers = new ArrayList<>();
         for (Path file : mainJavaFiles()) {
-            String text = read(file);
+            String text = readCode(file);
             // 找「定义严重度」的签名，而不是「调用」它
             if (text.contains("static int severityOf(")) {
                 definers.add(file.getFileName().toString());
@@ -322,7 +327,7 @@ class WordFilterSingleEntryTest {
             if (name.contains("WordFilterServiceImpl") || name.equals("WordFilterService.java")) {
                 continue;
             }
-            if (injectPattern.matcher(read(file)).find()) {
+            if (injectPattern.matcher(readCode(file)).find()) {
                 implInjectors.add(name);
             }
         }
@@ -385,6 +390,23 @@ class WordFilterSingleEntryTest {
                 "⭐ 判据③误伤：把实体字段拷进 DTO 是读路径，不该被判为写正文。实际：" + readArg);
         assertFalse(readArg.contains("request."),
                 "⭐ 读路径样本不应含请求参数");
+
+        // ⑥ 注释剥离：javadoc 里提到引擎内部件不算违规，代码里用才算
+        //    （本类第一版没有剥离注释，把自己的一条 javadoc 判成了违规）
+        String commentOnly = "/**\n * 说明：严重度定义只有 WordFilterContext.severityOf 一处。\n */\n"
+                + "public class X { private final WordFilterService wordFilterService; }";
+        assertFalse(stripComments(commentOnly).contains("WordFilterContext"),
+                "⭐ 判据⑥失效：注释里的类名提及应被剥离 —— 否则「写技术文档」会变成"
+                        + "要提防架构测试的事，而注释里的提及完全无害");
+
+        String realUsage = "public class X { void f() { AcAutomaton a = new AcAutomaton(l); } }";
+        assertTrue(stripComments(realUsage).contains("AcAutomaton"),
+                "⭐ 判据⑥失效：代码里的引用必须保留 —— 剥注释不能把真违规也剥掉");
+
+        // ⑦ 字符串里的 // 不能被当成注释（否则会误删真实代码）
+        String urlInString = "String url = \"http://example.com/x\"; ";
+        assertTrue(stripComments(urlInString).contains("http"),
+                "⭐ 判据⑦失效：字符串里的 // 不该被当作注释");
     }
 
     // ==================================================================================
@@ -485,6 +507,91 @@ class WordFilterSingleEntryTest {
 
     private static String read(Path file) throws IOException {
         return Files.readString(file, StandardCharsets.UTF_8);
+    }
+
+    /**
+     * 读取源码并**剥离注释**（只留真正的代码）。
+     *
+     * <p><b>⭐⭐ 为什么必须先剥注释（本类实测踩到的假阳性）</b>
+     *
+     * <p>规则②的本意是"业务代码不许<b>使用</b>引擎内部件拼一套检测流程"。
+     * 但 javadoc 里**提到类名**是正常的技术文档 ——
+     * 例如 {@code WordServiceImpl} 的注释写「严重度定义只有
+     * {@code WordFilterContext.severityOf} 一处」，那是<b>说明</b>，不是使用。
+     *
+     * <p>本类第一版直接扫原文，于是把自己的这条注释判成了违规。
+     * 修法有两条路：
+     * <ol>
+     *   <li>把注释改写掉 —— <b>治标</b>：下一个人写 javadoc 时还会再撞一次，
+     *       而且会让"写文档"变成一件要提防测试的事</li>
+     *   <li><b>让判据只看代码</b> —— 治本，且更符合规则的意图</li>
+     * </ol>
+     * 这里选②。
+     *
+     * <p><b>⚠️ 剥离时保留换行</b>：块注释里的换行会被替换成空格，
+     * 这样行号与原文一致 —— 违规提示里的 {@code 文件:行号} 才能对上真实代码。
+     */
+    private static String readCode(Path file) throws IOException {
+        return stripComments(read(file));
+    }
+
+    /** 剥离 {@code //} 行注释与 {@code /* *}{@code /} 块注释，保留换行以维持行号 */
+    private static String stripComments(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int i = 0;
+        int n = source.length();
+        while (i < n) {
+            char c = source.charAt(i);
+            // ---- 块注释 ----
+            if (c == '/' && i + 1 < n && source.charAt(i + 1) == '*') {
+                int end = source.indexOf("*/", i + 2);
+                end = (end < 0) ? n : end + 2;
+                for (int k = i; k < end; k++) {
+                    // ⭐ 保留换行，行号才不会错位
+                    out.append(source.charAt(k) == '\n' ? '\n' : ' ');
+                }
+                i = end;
+                continue;
+            }
+            // ---- 行注释 ----
+            if (c == '/' && i + 1 < n && source.charAt(i + 1) == '/') {
+                int end = source.indexOf('\n', i);
+                end = (end < 0) ? n : end;
+                for (int k = i; k < end; k++) {
+                    out.append(' ');
+                }
+                i = end;
+                continue;
+            }
+            // ---- 字符串/字符字面量：整体跳过，避免把里面的 // 或 /* 当注释 ----
+            if (c == '"' || c == '\'') {
+                char quote = c;
+                out.append(c);
+                i++;
+                while (i < n) {
+                    char d = source.charAt(i);
+                    out.append(d);
+                    if (d == '\\' && i + 1 < n) {
+                        out.append(source.charAt(i + 1));
+                        i += 2;
+                        continue;
+                    }
+                    i++;
+                    if (d == quote) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
+
+    /** 已剥离注释的行（行号与原文一致） */
+    private static List<String> readCodeLines(Path file) throws IOException {
+        return stripComments(read(file)).lines().collect(Collectors.toList());
     }
 
     /** 主源码下的全部 {@code .java} 文件 */
