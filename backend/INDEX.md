@@ -384,7 +384,7 @@ cd backend && mvn spring-boot:run
 # 接口文档： http://localhost:8080/api/v1/doc.html （Knife4j）
 ```
 
-**当前测试状态**：`mvn test` → **36 个测试类 / 463 项全部通过**（阶段一 + 阶段二后端全部完成；阶段四任务 3 词库上下文已完成）。
+**当前测试状态**：`mvn test` → **37 个测试类 / 476 项全部通过**（阶段一 + 阶段二后端全部完成；阶段四任务 3 词库上下文已完成）。
 另有 8 个 0 字节占位测试类（`AcAutomatonTest` / `TextNormalizerTest` / `WordFilterPerfTest` /
 `NoIdentityLeakTest` / `LikeDedupTest` / `UploadExifTest` / `AiDegradeTest` / `DestroyIdempotentTest`），
 它们**不含任何用例**，属阶段四～六待实现；`UploadExifTest` 的职责已由 `controller/UploadApiTest` 承担。

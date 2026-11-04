@@ -1,6 +1,7 @@
 package com.campus.treehole.support;
 
 import com.campus.treehole.dto.response.AnonymousIdentityResponse;
+import com.campus.treehole.dto.response.AuditTaskResponse;
 import com.campus.treehole.dto.response.FeedItemResponse;
 import com.campus.treehole.dto.response.MyPostItemResponse;
 import com.campus.treehole.dto.response.PostUpdateResponse;
@@ -16,7 +17,9 @@ import java.lang.reflect.RecordComponent;
 import java.util.ArrayList;
 import java.util.List;
 
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * ⭐⭐ 身份泄露防护的**自动化断言** —— 本类不测业务逻辑，只测"出参里有没有身份字段"。
@@ -96,7 +99,26 @@ class NoIdentityLeakTest {
             // ⚠️ 因此这条允许的**前提是 ③ 持续成立**。若将来有人往
             //    FeedItemResponse 里加 anonymousIdentityId 想"方便前端"，
             //    匿名性会被彻底打穿 —— 而本测试会立刻失败（因为它不在白名单里）。
-            "AnonymousIdentityResponse.anonymousIdentityId"
+            "AnonymousIdentityResponse.anonymousIdentityId",
+            // ⭐⭐⭐ 【审核端】anonymousIdentityId —— 与上面那条**性质不同**，单独论证：
+            //
+            // 为什么它安全（三条同时成立）：
+            //   ① **它是"贴抛身份"，不是"人"**：同一用户在不同帖子里是不同的
+            //      anonymousIdentityId（见《数据库设计.md》匿名身份三条硬规则）。
+            //      因此拿到它**无法跨帖关联"同一个人"** —— 而跨帖关联恰恰是
+            //      匿名性最怕的那种攻击。
+            //   ② **审核员必须靠它做归组**：判断「这个身份在本帖里连续攻击了三个人」
+            //      需要把同帖的多条内容归到一起。去掉它，审核员只能逐条看，反而更易误判。
+            //   ③ **本接口绝不返回 userId**：反查真实账号只允许走
+            //      AuthService.ownerIdOfPost（处置流程），不是展示流程。
+            //
+            // ⚠️ 因此这条允许的**前提是 ③ 持续成立**，且审核查询**禁止 JOIN user 表**
+            //    —— AuditServiceImpl 刻意不注入 UserMapper，从"拿不到"这一层兜住。
+            "AuditTaskResponse.anonymousIdentityId",
+            // ⭐⭐ 【审核端】machineScore（AI 风险分）—— 对**普通用户**绝不能暴露
+            // （"你被打了 0.87 分"会诱发试探），但对审核员是**必要信息**：
+            // 他必须据此判断风险程度、决定处理顺序。本字段只出现在 @RequireAuditor 的接口里。
+            "AuditTaskResponse.machineScore"
     );
 
     // ==================================================================================
@@ -110,7 +132,12 @@ class NoIdentityLeakTest {
                 FeedItemResponse.class,          // 首页信息流（最热、字段最多）
                 MyPostItemResponse.class,        // 我的树洞
                 PostUpdateResponse.class,        // 编辑结果（含 currentContent 等回显）
-                AnonymousIdentityResponse.class  // 匿名身份（含一处**已论证的**例外）
+                AnonymousIdentityResponse.class, // 匿名身份（含一处**已论证的**例外）
+                // ⭐ 审核端出参 —— 「审核端零身份泄露」是本项目最有说服力的安全设计演示点，
+                //    必须被自动断言覆盖，否则后续有人"顺手加个 userId 方便审核"就无人发现。
+                //    本类含 2 处已论证的例外（anonymousIdentityId / machineScore），
+                //    它们对普通用户绝不出现，只在本 @RequireAuditor 接口里返回。
+                AuditTaskResponse.class
         );
 
         List<String> violations = new ArrayList<>();
@@ -182,6 +209,45 @@ class NoIdentityLeakTest {
         assertTrue(names.contains("avatarSeed"), "IdentityView 应有 avatarSeed，实际：" + names);
 
         System.out.println("[leak] ✅ IdentityView 不含 userId，且含渲染字段：" + names);
+    }
+
+    @Test
+    @DisplayName("⭐⭐⭐ 审核模块的代码里不得触碰 user 表（查询层禁止关联）")
+    void auditModuleNeverTouchesUserTable() throws Exception {
+        // ⭐⭐⭐ 《开发流程文档.md》阶段四任务 12 要求「相关 Mapper 禁止 JOIN user 表」。
+        //     本方法把这条要求变成**会失败的测试**，而不是一句注释声明。
+        //
+        //     为什么必须守住：审核员一旦能拿到 user 表，就能把「匿名内容」与
+        //     「真实账号」对上 —— 而那是整个匿名产品的**唯一失效方式**。
+        //     而且这种代码写出来**不会报错、不会让任何既有功能失败**，
+        //     只会在某天被审计时才发现。
+        java.nio.file.Path impl = resolveSource(
+                "src/main/java/com/campus/treehole/service/impl/AuditServiceImpl.java");
+        assertNotNull(impl, "找不到 AuditServiceImpl 源码（架构测试依赖源码扫描，"
+                + "找不到必须失败而不是跳过 —— 静默跳过等于没有防护）");
+
+        String code = stripComments(java.nio.file.Files.readString(
+                impl, java.nio.charset.StandardCharsets.UTF_8));
+
+        assertFalse(code.contains("UserMapper"),
+                "⭐⭐⭐ 审核模块不得注入/引用 UserMapper —— "
+                        + "「拿不到 user 表，就写不出泄露 userId 的代码」，这是最硬的一道防线。"
+                        + "若确有正当需求（例如处置时要给作者发通知），"
+                        + "应把该逻辑放到**另一个服务**里，由它接收 postId，"
+                        + "而不是把 user 能力引进审核模块");
+
+        assertFalse(java.util.regex.Pattern.compile("(?i)join\\s+`?user`?\\b").matcher(code).find(),
+                "⭐⭐⭐ 审核相关 SQL 禁止 JOIN user 表（文档任务 12 明确要求）—— "
+                        + "一次 JOIN 就能让审核台拿到真实账号，而**从接口出参上完全看不出来**");
+
+        // ⭐ 反假测试：确认这两个判据本身有效（否则本方法是假绿）
+        assertTrue("private final UserMapper userMapper;".contains("UserMapper"),
+                "⭐ 判据失效：注入 UserMapper 的样本应被识别");
+        assertTrue(java.util.regex.Pattern.compile("(?i)join\\s+`?user`?\\b")
+                        .matcher("select * from post p JOIN user u on u.id = p.user_id").find(),
+                "⭐ 判据失效：JOIN user 的样本应被识别");
+
+        System.out.println("[leak] ✅ 审核模块源码不含 UserMapper、不含 JOIN user");
     }
 
     @Test
@@ -382,10 +448,93 @@ class NoIdentityLeakTest {
         return prop;
     }
 
+    /**
+     * 定位主源码文件（架构断言用）。
+     *
+     * <p>Maven 的工作目录是 {@code backend/}，因此相对路径直接可达；
+     * 若换到 IDE 直接跑，向上找一层。**找不到返回 null 由调用方断言失败** ——
+     * 绝不静默跳过（静默跳过的架构测试等于没有）。
+     */
+    private static java.nio.file.Path resolveSource(String relative) {
+        for (java.nio.file.Path base : java.util.List.of(
+                java.nio.file.Paths.get(""),
+                java.nio.file.Paths.get("backend"))) {
+            java.nio.file.Path p = base.resolve(relative);
+            if (java.nio.file.Files.isRegularFile(p)) {
+                return p;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * 剥离注释，只留代码（架构断言用）。
+     *
+     * <p><b>⭐ 为什么必须剥注释</b>：本测试文件里就有一条断言要检查
+     * 「审核模块不得出现 UserMapper」，而 {@code AuditServiceImpl} 的**类注释
+     * 正好在解释"本类刻意不注入 UserMapper"** —— 不剥注释就会把说明判成违规。
+     * 判据应当只看**真的会执行**的代码。
+     *
+     * <p>⚠️ 实现做保守处理：遇到字符串/字符字面量整体跳过，
+     * 避免把字符串里的 {@code //} 当成注释（本项目词库测试里踩过这个坑）。
+     */
+    private static String stripComments(String source) {
+        StringBuilder out = new StringBuilder(source.length());
+        int i = 0;
+        int n = source.length();
+        while (i < n) {
+            char c = source.charAt(i);
+            if (c == '/' && i + 1 < n && source.charAt(i + 1) == '*') {
+                int end = source.indexOf("*/", i + 2);
+                end = (end < 0) ? n : end + 2;
+                for (int k = i; k < end; k++) {
+                    out.append(source.charAt(k) == '\n' ? '\n' : ' ');
+                }
+                i = end;
+                continue;
+            }
+            if (c == '/' && i + 1 < n && source.charAt(i + 1) == '/') {
+                int end = source.indexOf('\n', i);
+                end = (end < 0) ? n : end;
+                for (int k = i; k < end; k++) {
+                    out.append(' ');
+                }
+                i = end;
+                continue;
+            }
+            if (c == '"' || c == '\'') {
+                char quote = c;
+                out.append(c);
+                i++;
+                while (i < n) {
+                    char d = source.charAt(i);
+                    out.append(d);
+                    if (d == '\\' && i + 1 < n) {
+                        out.append(source.charAt(i + 1));
+                        i += 2;
+                        continue;
+                    }
+                    i++;
+                    if (d == quote) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            out.append(c);
+            i++;
+        }
+        return out.toString();
+    }
     /** 按简单类名解析出参类（白名单校验用） */
     private static Class<?> resolveClass(String simpleName) {
         for (Class<?> c : List.of(UserInfoResponse.class, AnonymousIdentityResponse.class,
-                FeedItemResponse.class, MyPostItemResponse.class, PostUpdateResponse.class)) {
+                FeedItemResponse.class, MyPostItemResponse.class, PostUpdateResponse.class,
+                // ⭐ 审核端 DTO 也要登记 —— 否则白名单里的两条 AuditTaskResponse.*
+                //    会被判成"失效条目"（本测试第一版就漏了这一步）。
+                //    这也正说明白名单校验有用：它逼着"新增白名单项"的人
+                //    同时把类登记进来，而不是随手写个类名就完事。
+                AuditTaskResponse.class)) {
             if (c.getSimpleName().equals(simpleName)) {
                 return c;
             }
