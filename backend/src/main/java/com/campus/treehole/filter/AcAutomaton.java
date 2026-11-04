@@ -227,24 +227,83 @@ public final class AcAutomaton {
     }
 
     /**
-     * 整段文本是否**恰好等于**某个 {@code exact} 词条。
+     * 整段文本**恰好等于**某个 {@code exact} 词条时，返回该命中的完整结果。
      *
      * <p>与 {@link #match} 的区别：只有完全相等才算命中。
-     * 实现上直接走一遍 Trie，<b>失配立即返回</b> —— 精确匹配不需要失败指针回退。
+     * 实现上直接走一遍 Trie，<b>失配立即返回</b> ——
+     * 精确匹配不需要失败指针回退。
+     *
+     * <p><b>⭐⭐ 为什么返回 {@link MatchResult} 而不是 {@code boolean}（本方法的存在理由）</b>
+     *
+     * <p>调用方（{@code WordFilterServiceImpl}）命中后<b>需要知道动作与分类</b>：
+     * 没有动作就无从判断"该拒还是该记录"，没有分类就无法做运营统计。
+     *
+     * <p>此前的实现是<b>两次独立遍历</b>：
+     * <ol>
+     *   <li>{@code matchExact()} 走一遍 Trie，只拿 {@code boolean}</li>
+     *   <li>{@code exactActionOf()} 再走一遍 {@code match()} 并过滤
+     *       {@code start == 0 && end == 长度}，反查动作</li>
+     * </ol>
+     * 这两遍**逻辑上等价、但由两份代码实现**。
+     * 一旦某天有人改了其中一边（比如给 {@code match} 加个边界条件），
+     * 就会出现「<b>第 1 步说命中了、第 2 步查不到动作</b>」——
+     * 结果是拿不到动作、命中被当成"无意见"，
+     * <b>本该处置的内容会被判为完全干净</b>。这类不一致极难发现。
+     *
+     * <p><b>现在只有一份实现</b>：{@link #matchExact} 成了本方法的薄包装，
+     * <b>结构上不可能分叉</b>。
+     *
+     * <p><b>⭐ 同时修正了 category 丢失</b>：旧实现在构造命中时把
+     * {@code category} 硬编码为 {@code null}，而词条上其实有分类 ——
+     * 那是"为了拿动作而重写了一遍命中对象"的副作用。现在直接复用词条自带的值。
+     *
+     * @param text 已归一化的文本
+     * @return 命中结果（{@code start = 0}、{@code end = 文本长度}）；未精确命中返回 {@code null}
      */
-    public boolean matchExact(String text) {
+    public MatchResult matchExactResult(String text) {
         if (text == null || text.isEmpty() || size == 0) {
-            return false;
+            return null;
         }
         Node cur = root;
         for (int i = 0; i < text.length(); i++) {
             Node next = cur.children.get(text.charAt(i));
             if (next == null) {
-                return false;
+                return null;   // 失配立即返回
             }
             cur = next;
         }
-        return !cur.outputs.isEmpty();
+        if (cur.outputs.isEmpty()) {
+            return null;
+        }
+
+        // ⭐ 理论上同一段文本可以被多条同形词条命中（不同动作/分类）。
+        //    此时按"动作最严重"的那条返回 —— 与 Service 侧"取最严重动作"的口径一致。
+        //    取最严重的比较逻辑用本包内的 MatchResult 动作比较，
+        //    不在自动机里另写一份严重度表（那会与 WordFilterContext 的定义分叉）。
+        MatchResult best = null;
+        int bestSeverity = -1;
+        for (WordEntry entry : cur.outputs) {
+            MatchResult candidate = new MatchResult(entry.word(), 0, text.length(),
+                    "exact", entry.category(), entry.action());
+            int s = WordFilterContext.severityOf(entry.action());
+            if (s > bestSeverity) {
+                bestSeverity = s;
+                best = candidate;
+            }
+        }
+        return best;
+    }
+
+    /**
+     * 整段文本是否**恰好等于**某个 {@code exact} 词条。
+     *
+     * <p><b>⭐ 本方法只是 {@link #matchExactResult} 的薄包装</b> ——
+     * 判断逻辑只有一份实现，不存在"两处判定不一致"的可能。
+     * 保留它是因为"只关心是否命中"的调用方（如测试与将来的前置校验）
+     * 不该被迫解构一个 {@link MatchResult}。
+     */
+    public boolean matchExact(String text) {
+        return matchExactResult(text) != null;
     }
 
     /** 词条数量 */

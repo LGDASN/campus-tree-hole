@@ -17,6 +17,8 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
@@ -126,10 +128,14 @@ public class WordFilterServiceImpl implements WordFilterService {
         List<MatchResult> hits = new ArrayList<>(ctx.containsAutomaton().match(normalized.normalized()));
 
         // ---- 3. exact 整段匹配 ----
-        if (ctx.exactAutomaton().matchExact(normalized.normalized())) {
-            String exactAction = exactActionOf(ctx, normalized.normalized());
-            hits.add(new MatchResult(normalized.normalized(), 0, normalized.normalized().length(),
-                    "exact", null, exactAction));
+        //    ⭐⭐ 用 matchExactResult 一次拿到命中（含动作与分类），
+        //    而不是"先问是否命中、再反查动作"两次独立遍历 ——
+        //    两次遍历一旦分叉，就会出现"命中但查不到动作"，
+        //    于是命中被当成无意见，**本该处置的内容被判为干净**。
+        //    现在判定与取动作是同一份实现，结构上不可能不一致。
+        MatchResult exactHit = ctx.exactAutomaton().matchExactResult(normalized.normalized());
+        if (exactHit != null) {
+            hits.add(exactHit);
         }
 
         // ---- 4. 正则词条（无法用自动机表达，只能逐个跑）----
@@ -144,16 +150,36 @@ public class WordFilterServiceImpl implements WordFilterService {
         // ---- 5. 拼音扫描（捕获拼音变体）----
         //    ⭐ 拼音命中的位置与原文下标无法对应，因此**只记录命中、不参与替换定位**。
         //    它只影响"处置等级"，见 determineAction。
+        //
+        //    ⭐⭐ 必须去重：只接受"中文路径没命中过"的词条（见下方说明）。否则
+        //    `PinyinConverter` 会把**未收录的汉字原样保留**，
+        //    自动机在拼音文本上再命中一次同样的中文词 ——
+        //    表现为 hitCount 翻倍，且 pinyinHit 对**普通中文命中**误报为 true。
+        Set<String> alreadyHitWords = new HashSet<>();
+        for (MatchResult h : hits) {
+            if (h.word() != null) {
+                alreadyHitWords.add(h.word());
+            }
+        }
+
         boolean pinyinHit = false;
         String pinyinText = PinyinConverter.toPinyinText(normalized.normalized());
         if (!pinyinText.isEmpty() && !pinyinText.equals(normalized.normalized())) {
             List<MatchResult> pinyinHits = ctx.containsAutomaton().match(pinyinText);
-            if (!pinyinHits.isEmpty()) {
+            for (MatchResult p : pinyinHits) {
+                // ⭐⭐ 去重：同一个词条已经在中文路径命中过，就不再记一次拼音命中。
+                //    原因：toPinyinText 只对**字表内**的汉字做转换，未收录的字原样保留 ——
+                //    于是「甲甲」这类词在拼音文本里仍然是「甲甲」，
+                //    自动机会再命中一次，产生**重复计数**与**假的拼音命中标记**。
+                //    ⚠️ 这不是"给拼音打的补丁"，而是"拼音路径只应报告中文路径没发现的命中"——
+                //    一旦将来把词条的拼音形式也放进自动机（真正的拼音变体检测），
+                //    那种命中天然不在 alreadyHitWords 里，本判断不会妨碍它。
+                if (p.word() != null && alreadyHitWords.contains(p.word())) {
+                    continue;
+                }
                 pinyinHit = true;
                 // 位置标记为 -1，明确"不可用于替换"
-                for (MatchResult p : pinyinHits) {
-                    hits.add(new MatchResult(p.word(), -1, -1, "pinyin", p.category(), p.action()));
-                }
+                hits.add(new MatchResult(p.word(), -1, -1, "pinyin", p.category(), p.action()));
             }
         }
 
@@ -191,14 +217,45 @@ public class WordFilterServiceImpl implements WordFilterService {
      * 取最严重动作：{@code reject > intercept > replace > log}。
      *
      * <p><b>⭐ 为什么"取最严重"而不是"按第一个命中"</b>：
-     * 一段话可能同时命中"傻子"（log）与"约炮"（reject）。
+     * 一段话可能同时命中「傻子」（{@code log}）与「约炮」（{@code reject}）。
      * 按第一个命中处置会让结果<b>依赖词条在文本中的出现顺序</b> ——
      * 用户只要把严重词放到后面就能降级处置。这显然不可接受。
+     *
+     * <p><b>🔒 唯一的严重度定义处</b>：比较用的是
+     * {@link WordFilterContext#severityOf}，<b>本类不再自己写一份 if-else 表</b>。
+     * 若这里另写一份，两处迟早不一致（比如将来加一档，
+     * 只改了一处 → 新档在某些路径上被当成最低级，<b>违规内容被降级放行</b>）。
+     *
+     * <p><b>⭐⭐ 为什么 null 动作必须"跳过"而不是当作最低级（本方法的一处硬性要求）</b>
+     *
+     * <p>{@link WordFilterContext#severityOf} 对未知/空动作返回 {@code 0}，
+     * 与 {@code log} 同级。若直接把 null 当作"一个候选动作"，会出现这种情况：
+     * <ul>
+     *   <li>命中列表里先出现一个 {@code action == null} 的项（严重度 0），
+     *       它成为初始最优</li>
+     *   <li>随后出现一个真正的 {@code log} 项，严重度同样为 0，
+     *       因 {@code 0 > 0} 不成立而<b>无法取代</b></li>
+     *   <li>结果返回 {@code null} —— 而 {@code null} 在
+     *       {@code WordCheckResult.isClean()} 里表示"<b>什么都没命中</b>"</li>
+     * </ul>
+     * 于是<b>一条明确的 {@code log} 级命中被报告成了"干净"</b>，
+     * 运营侧完全看不到它。
+     *
+     * <p>因此这里把 {@code null} 视为"这条命中没给意见"直接跳过；
+     * 只有<b>所有</b>命中都没意见时才返回 {@code null}。
+     *
+     * @param hits 命中列表（非空；混合 contains / exact / regex / pinyin）
+     * @return 最严重动作；所有命中都没有动作时返回 {@code null}
      */
     private String determineAction(List<MatchResult> hits) {
         String worst = null;
         int worstSeverity = -1;
         for (MatchResult h : hits) {
+            if (h.action() == null) {
+                // ⭐ 跳过"没给意见"的命中，见方法注释的第二个说明：
+                //    把它当候选会让后续的 log 无法取代它，最终误报"干净"
+                continue;
+            }
             int s = WordFilterContext.severityOf(h.action());
             if (s > worstSeverity) {
                 worstSeverity = s;
@@ -270,28 +327,6 @@ public class WordFilterServiceImpl implements WordFilterService {
             }
         }
         return new String(chars);
-    }
-
-    /**
-     * 取 {@code exact} 自动机中命中词条的动作。
-     *
-     * <p>{@code matchExact} 只返回布尔值，命中后需要反查动作。
-     * 做法是取"所有覆盖整段文本的 exact 词条中动作最严重的那个"——
-     * 理论上可能存在多条同形词条，此时应按最严重处置。
-     */
-    private String exactActionOf(WordFilterContext ctx, String normalizedText) {
-        String action = null;
-        int worst = -1;
-        for (MatchResult h : ctx.exactAutomaton().match(normalizedText)) {
-            if (h.start() == 0 && h.end() == normalizedText.length()) {
-                int s = WordFilterContext.severityOf(h.action());
-                if (s > worst) {
-                    worst = s;
-                    action = h.action();
-                }
-            }
-        }
-        return action;
     }
 
     // ==================================================================================
