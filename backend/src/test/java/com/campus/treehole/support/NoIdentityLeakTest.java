@@ -5,6 +5,7 @@ import com.campus.treehole.dto.response.AnonymousIdentityResponse;
 import com.campus.treehole.dto.response.AuditTaskResponse;
 import com.campus.treehole.dto.response.FeedItemResponse;
 import com.campus.treehole.dto.response.MyPostItemResponse;
+import com.campus.treehole.dto.response.NotificationResponse;
 import com.campus.treehole.dto.response.PostUpdateResponse;
 import com.campus.treehole.dto.response.UserInfoResponse;
 import com.campus.treehole.service.IdentityView;
@@ -538,7 +539,8 @@ class NoIdentityLeakTest {
                 //    会被判成"失效条目"（本测试第一版就漏了这一步）。
                 //    这也正说明白名单校验有用：它逼着"新增白名单项"的人
                 //    同时把类登记进来，而不是随手写个类名就完事。
-                AuditTaskResponse.class, AiLabelResponse.class)) {
+                AuditTaskResponse.class, AiLabelResponse.class,
+                NotificationResponse.class)) {
             if (c.getSimpleName().equals(simpleName)) {
                 return c;
             }
