@@ -34,4 +34,33 @@ public interface ReportService {
      * @return 理由列表（含优先级与危机干预标记）
      */
     List<ReportReasonResponse> listReasons();
+    /**
+     * 提交举报 —— {@code POST /reports}（3.6.2）。
+     *
+     * <p><b>⭐⭐⭐ 合并靠唯一索引，不靠"先查后插"</b>：
+     * {@code audit_task} 上的 {@code uk_target_source} 保证"同一内容同一来源只有一个任务"。
+     * 新举报进来时<b>直接尝试插入</b>，冲突（{@code DuplicateKeyException}）就说明已有任务，
+     * 此时<b>只把 {@code post.report_count + 1}，不新建任务</b>。
+     *
+     * <p>若写成"先 SELECT 有没有待处理任务，没有就 INSERT"，
+     * <b>两个用户同时举报会产生两个任务</b> —— 这不是"可能"，是并发下必然出现的重复。
+     * 而重复任务会让审核员看到同一内容排两次队，也让"举报数"这个信号失真。
+     *
+     * <p><b>⭐⭐ {@code uk_reporter_target} 防同一人反复举报</b>（BR-031）：
+     * 同一人对同一目标只能举报一次。否则<b>一个用户狂点举报就能把任意内容顶上 urgent</b> ——
+     * 那是最容易被滥用的机制，也是举报系统最常见的漏洞。
+     *
+     * <p><b>⭐⭐ {@code self_harm} 的额外处理</b>（BR-052）：
+     * 命中时<b>不对内容做任何屏蔽或限流</b>，而是返回心理援助提示文案 ——
+     * 干预的目标是"让用户看到求助途径"，不是"审查用户"。
+     *
+     * @param reporterId 举报人（来自登录态，<b>绝不接受客户端传入</b>）
+     * @param request    举报内容
+     * @return 举报 ID + 是否合并 + 是否危机干预
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 20001} 频率超限 · {@code 20002} 目标已销毁/删除 ·
+     *         {@code 20004} 重复举报 · {@code 10001} 参数非法
+     */
+    com.campus.treehole.dto.response.ReportSubmitResponse submitReport(
+            Long reporterId, com.campus.treehole.dto.request.ReportRequest request);
 }

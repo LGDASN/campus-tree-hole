@@ -3,6 +3,12 @@ package com.campus.treehole.controller;
 import com.campus.treehole.common.result.Result;
 import com.campus.treehole.dto.response.ReportReasonResponse;
 import com.campus.treehole.security.annotation.RequireLogin;
+import com.campus.treehole.dto.request.ReportRequest;
+import com.campus.treehole.dto.response.ReportSubmitResponse;
+import com.campus.treehole.security.UserContext;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import com.campus.treehole.service.ReportService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -59,5 +65,43 @@ public class ReportController {
     @GetMapping("/reports/reasons")
     public Result<List<ReportReasonResponse>> listReasons() {
         return Result.success(reportService.listReasons());
+    }
+    /**
+     * 提交举报 —— {@code POST /reports}（3.6.2）。
+     *
+     * <p><b>⚠️ 举报人来自登录态</b>（{@code UserContext}），
+     * <b>绝不接受客户端传入的 reporterId</b> —— 否则任何人都能伪造"某人举报了某内容"，
+     * 而举报记录是治理处置的依据。
+     */
+    @Operation(summary = "提交举报",
+            description = """
+                    举报帖子或评论。同一内容已有待处理举报时**合并计数**，不新建任务（BR-032）。
+
+                    **⭐⭐⭐ 合并靠唯一索引，不靠「先查后插」**：
+                    `audit_task` 上的 `uk_target_source` 保证「同一内容同一来源只有一个任务」。
+                    新举报进来时**直接尝试插入**，冲突就说明已有任务 → 只把 `post.report_count + 1`。
+                    若写成「先 SELECT 有没有、没有就 INSERT」，**两个用户同时举报会产生两个任务** ——
+                    那不是「可能」，是并发下必然出现的重复。
+
+                    **⭐⭐ `uk_reporter_target` 防同一人反复举报**（BR-031）：
+                    同一人对同一目标只能举报一次，重复提交返回 `20004`。
+                    否则**一个用户狂点举报就能把任意内容顶上 urgent** —— 那是最容易被滥用的机制。
+
+                    **⭐⭐ `self_harm` 理由的额外处理**（BR-052）：
+                    返回 `crisisIntervention=true` 与心理援助文案，
+                    且服务端**不对内容做任何屏蔽或限流** ——
+                    干预的目标是「让用户看到求助途径」，不是「审查用户」。
+                    限制内容只会让真正需要帮助的人**失去求助渠道**。
+
+                    **⭐ 举报数达 5 时优先级升一级**：单条举报可能是私人恩怨，
+                    但 5 个不同用户都举报同一条内容时，它大概率真的有问题。
+
+                    **错误码**：`20001`（30 次/小时超限）· `20002`（目标已销毁/删除）·
+                    `20004`（重复举报）· `10001`（理由非法 / 说明超长 / 截图超 3 张）。
+                    """)
+    @PostMapping("/reports")
+    public Result<ReportSubmitResponse> submitReport(@Valid @RequestBody ReportRequest request) {
+        Long reporterId = UserContext.requireUserId();
+        return Result.success(reportService.submitReport(reporterId, request));
     }
 }
