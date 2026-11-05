@@ -43,6 +43,7 @@ import com.campus.treehole.security.UserContext;
 import com.campus.treehole.service.AuthService;
 import com.campus.treehole.service.IdentityView;
 import com.campus.treehole.service.PostService;
+import com.campus.treehole.service.AiAuditService;
 import com.campus.treehole.service.WordFilterService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -81,6 +82,7 @@ public class PostServiceImpl implements PostService {
     private final AiReplyMapper aiReplyMapper;
     private final UserMapper userMapper;
     private final WordFilterService wordFilterService;
+    private final AiAuditService aiAuditService;
     private final AuthService authService;
     private final CacheUtil cacheUtil;
 
@@ -203,6 +205,13 @@ public class PostServiceImpl implements PostService {
         if (needAudit) {
             createAuditTask(post.getId(), checkResult);
         }
+
+        // ---- 9. ⭐ 登记 AI 识别（异步，不在主链路）----
+        //    ⭐⭐ 这里只是一次「登记」：auditAsync 会在**事务提交之后**才真正投递任务，
+        //        因此 AI 的超时 / 失败 / 开关关闭都不会影响本次发帖的返回时间。
+        //    ⚠️ 用 post.getContent() 而不是 request.getContent()：入库的是**经过 replace 处置后**的文本，
+        //        识别应与最终内容一致（否则管理员看到的正文与 AI 识别的不一致）。
+        aiAuditService.auditAsync("post", post.getId(), post.getContent());
 
         log.info("发帖成功：postId={}, userId={}, status={}, ttl={}s, 图片={}张, 检测动作={}",
                 post.getId(), userId, post.getStatus(), ttl, imageUrls.size(),
