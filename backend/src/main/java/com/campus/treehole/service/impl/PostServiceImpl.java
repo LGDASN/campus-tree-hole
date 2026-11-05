@@ -44,6 +44,7 @@ import com.campus.treehole.service.AuthService;
 import com.campus.treehole.service.IdentityView;
 import com.campus.treehole.service.PostService;
 import com.campus.treehole.service.AiAuditService;
+import com.campus.treehole.service.AiReplyService;
 import com.campus.treehole.service.WordFilterService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -83,6 +84,7 @@ public class PostServiceImpl implements PostService {
     private final UserMapper userMapper;
     private final WordFilterService wordFilterService;
     private final AiAuditService aiAuditService;
+    private final AiReplyService aiReplyService;
     private final AuthService authService;
     private final CacheUtil cacheUtil;
 
@@ -212,6 +214,12 @@ public class PostServiceImpl implements PostService {
         //    ⚠️ 用 post.getContent() 而不是 request.getContent()：入库的是**经过 replace 处置后**的文本，
         //        识别应与最终内容一致（否则管理员看到的正文与 AI 识别的不一致）。
         aiAuditService.auditAsync("post", post.getId(), post.getContent());
+
+        // ---- 10. ⭐ 登记暖心回复（异步；命中拦截级/负面情绪且无评论时才生成）----
+        //    ⚠️ 传入的是**检测动作**（不是 action 字符串里的大小写随手写）与**用户自选情绪**：
+        //       触发条件在异步线程判断，这里只做登记，不查库、不调 AI。
+        aiReplyService.triggerIfEligible(post.getId(), post.getContent(),
+                request.getEmotionTag(), action);
 
         log.info("发帖成功：postId={}, userId={}, status={}, ttl={}s, 图片={}张, 检测动作={}",
                 post.getId(), userId, post.getStatus(), ttl, imageUrls.size(),
