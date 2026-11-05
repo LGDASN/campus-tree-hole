@@ -1,5 +1,6 @@
 package com.campus.treehole.support;
 
+import com.campus.treehole.dto.response.AiLabelResponse;
 import com.campus.treehole.dto.response.AnonymousIdentityResponse;
 import com.campus.treehole.dto.response.AuditTaskResponse;
 import com.campus.treehole.dto.response.FeedItemResponse;
@@ -118,7 +119,10 @@ class NoIdentityLeakTest {
             // ⭐⭐ 【审核端】machineScore（AI 风险分）—— 对**普通用户**绝不能暴露
             // （"你被打了 0.87 分"会诱发试探），但对审核员是**必要信息**：
             // 他必须据此判断风险程度、决定处理顺序。本字段只出现在 @RequireAuditor 的接口里。
-            "AuditTaskResponse.machineScore"
+            "AuditTaskResponse.machineScore",
+            // ⭐⭐ 【AI 识别结果】anonymousIdentityId —— 与审核端同一性质（贴抛身份）。
+            //    理由同 AuditTaskResponse.anonymousIdentityId：跨帖不可关联、审核员靠它归组、不出 userId。
+            "AiLabelResponse.anonymousIdentityId"
     );
 
     // ==================================================================================
@@ -534,7 +538,7 @@ class NoIdentityLeakTest {
                 //    会被判成"失效条目"（本测试第一版就漏了这一步）。
                 //    这也正说明白名单校验有用：它逼着"新增白名单项"的人
                 //    同时把类登记进来，而不是随手写个类名就完事。
-                AuditTaskResponse.class)) {
+                AuditTaskResponse.class, AiLabelResponse.class)) {
             if (c.getSimpleName().equals(simpleName)) {
                 return c;
             }
