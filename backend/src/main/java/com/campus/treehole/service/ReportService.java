@@ -63,4 +63,24 @@ public interface ReportService {
      */
     com.campus.treehole.dto.response.ReportSubmitResponse submitReport(
             Long reporterId, com.campus.treehole.dto.request.ReportRequest request);
+    /**
+     * 我的举报 —— {@code GET /reports/mine}（3.6.3）。
+     *
+     * <p><b>⭐⭐⭐ 本方法最重要的约束：{@code handleResult} 只给"对内容的处理结论"，
+     * 不给"对被举报人的处罚细节"</b>（FR-REPORT-004）。
+     *
+     * <p>可以告诉举报人「已屏蔽该内容」，但不能告诉「该用户被封禁 7 天」——
+     * 后者属于对第三方的处置信息。**这个边界不写清楚，实现时最容易顺手全返回**：
+     * 数据就在 {@code audit_task} 里，多查一个字段不会报错、也不会让任何测试失败。
+     *
+     * @param reporterId 举报人（来自登录态）
+     * @param status     状态筛选（可空）
+     * @param cursor     游标（上一页最后一条 {@code reportId}），首页传 {@code null}
+     * @param size       每页条数，默认 10、最大 50
+     * @return 游标分页的举报列表
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10001} 状态取值非法 / {@code size}、{@code cursor} 非法
+     */
+    com.campus.treehole.common.result.CursorResult<com.campus.treehole.dto.response.ReportItemResponse> listMyReports(
+            Long reporterId, String status, Long cursor, Integer size);
 }

@@ -9,6 +9,9 @@ import com.campus.treehole.security.UserContext;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import com.campus.treehole.common.result.CursorResult;
+import com.campus.treehole.dto.response.ReportItemResponse;
+import org.springframework.web.bind.annotation.RequestParam;
 import com.campus.treehole.service.ReportService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -103,5 +106,45 @@ public class ReportController {
     public Result<ReportSubmitResponse> submitReport(@Valid @RequestBody ReportRequest request) {
         Long reporterId = UserContext.requireUserId();
         return Result.success(reportService.submitReport(reporterId, request));
+    }
+    /**
+     * 我的举报 —— {@code GET /reports/mine}（3.6.3）。
+     *
+     * <p><b>⭐⭐⭐ 本接口的边界：{@code handleResult} 只给"对内容的处理结论"，
+     * 不给"对被举报人的处罚细节"</b>（FR-REPORT-004）。
+     * 可以告诉举报人「已屏蔽该内容」，但<b>不能</b>告诉「该用户被封禁 7 天」。
+     */
+    @Operation(summary = "我的举报",
+            description = """
+                    查看自己提交过的举报及处理结果。
+
+                    **⭐⭐⭐ `handleResult` 返回处理结论，但不含被举报方细节**（FR-REPORT-004）：
+                    可以告诉举报人「已屏蔽该内容」，但**不能**告诉「该用户被封禁 7 天」——
+                    后者属于**对第三方的处置信息**，举报人无权知晓。
+
+                    这个边界很容易被顺手破坏：数据就在 `audit_task` 里，
+                    多查一个字段不会报错、也不会让任何测试失败。
+                    **而知道处置力度会让举报变成一种「报复工具」** ——
+                    用户举报的目的从「让内容消失」变成「看他被罚得多重」。
+
+                    **⭐ 举报进度对用户可见是必要的**：若举报后没有任何反馈，
+                    用户会认为「举报没用」，下次就不举报了 ——
+                    **治理机制的可信度取决于反馈闭环**。
+                    因此 `status` 区分 `valid`（成立）/ `invalid`（不成立）/ `duplicate`（重复）——
+                    统一成「已处理」会让用户认为平台在和稀泥。
+
+                    **⚠️ 只返回自己的举报**：`reporter_id` 来自登录态，绝不接受客户端传入 ——
+                    否则任何人都能翻别人的举报记录，**直接暴露「谁举报了什么」**。
+
+                    **错误码**：`10001`（`status` 非法、`size` 超 50 或非正、`cursor` 非正）·
+                    `10002`（未登录）。
+                    """)
+    @GetMapping("/reports/mine")
+    public Result<CursorResult<ReportItemResponse>> listMyReports(
+            @RequestParam(required = false) String status,
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(required = false) Integer size) {
+        Long reporterId = UserContext.requireUserId();
+        return Result.success(reportService.listMyReports(reporterId, status, cursor, size));
     }
 }

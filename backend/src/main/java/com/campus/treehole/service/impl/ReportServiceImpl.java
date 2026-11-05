@@ -323,4 +323,112 @@ public class ReportServiceImpl implements ReportService {
             return null;
         }
     }
+    // ==================================================================================
+    //  3.6.3 我的举报
+    // ==================================================================================
+
+    /** 每页默认 / 最大条数（举报是低频操作，50 条足够翻完） */
+    private static final int DEFAULT_SIZE = 10;
+    private static final int MAX_SIZE = 50;
+
+    @Override
+    public com.campus.treehole.common.result.CursorResult<com.campus.treehole.dto.response.ReportItemResponse> listMyReports(
+            Long reporterId, String status, Long cursor, Integer size) {
+        if (reporterId == null) {
+            throw new BizException(ErrorCode.UNAUTHORIZED);
+        }
+        String st = normalizeStatus(status);
+        int pageSize = normalizeSize(size);
+        Long cursorId = normalizeCursor(cursor);
+
+        LambdaQueryWrapper<Report> wrapper = new LambdaQueryWrapper<Report>()
+                // ⭐⭐ 只查自己的：reporter_id 来自登录态，绝不接受客户端传入
+                //    （否则任何人都能翻别人的举报记录 —— 那会直接暴露"谁举报了什么"）
+                .eq(Report::getReporterId, reporterId);
+        if (st != null) {
+            wrapper.eq(Report::getStatus, st);
+        }
+        if (cursorId != null) {
+            wrapper.lt(Report::getId, cursorId);
+        }
+        wrapper.orderByDesc(Report::getId);
+        // ⭐ 多取一条判断 hasMore（CursorResult.of 要求传未截断的完整列表）
+        wrapper.last("LIMIT " + (pageSize + 1));
+
+        List<Report> reports = reportMapper.selectList(wrapper);
+        if (reports.isEmpty()) {
+            return com.campus.treehole.common.result.CursorResult.empty();
+        }
+
+        List<com.campus.treehole.dto.response.ReportItemResponse> items = new ArrayList<>(reports.size());
+        for (Report r : reports) {
+            com.campus.treehole.dto.response.ReportItemResponse item =
+                    new com.campus.treehole.dto.response.ReportItemResponse();
+            item.setReportId(r.getId());
+            item.setTargetType(r.getTargetType());
+            item.setTargetId(r.getTargetId());
+            item.setReasonCode(r.getReasonCode());
+            item.setReasonName(reasonNameOf(r.getReasonCode()));
+            item.setStatus(r.getStatus());
+            item.setStatusName(statusNameOf(r.getStatus()));
+            // ⭐⭐⭐ 只给"对内容的处理结论"，不给"对人的处罚"（FR-REPORT-004）
+            //    数据库里 handle_result 的列注释已明确它"不含被举报方隐私细节"，
+            //    这里原样返回，**不额外去查 audit_task 的 result/reason**（那会泄露处置力度）
+            item.setHandleResult(r.getHandleResult());
+            item.setHandledAt(r.getHandledAt());
+            item.setCreatedAt(r.getCreatedAt());
+            items.add(item);
+        }
+        return com.campus.treehole.common.result.CursorResult.of(
+                items, pageSize, com.campus.treehole.dto.response.ReportItemResponse::getReportId);
+    }
+
+    /** 理由名称；未知编码原样返回（历史数据兼容，不抛异常） */
+    private String reasonNameOf(String code) {
+        ReportReason r = ReportReason.fromCode(code);
+        return r == null ? code : r.getLabel();
+    }
+
+    /** 状态名称；未知状态原样返回 */
+    private String statusNameOf(String code) {
+        com.campus.treehole.enums.ReportStatus s =
+                com.campus.treehole.enums.ReportStatus.fromCode(code);
+        return s == null ? code : s.getLabel();
+    }
+
+    /** 校验状态筛选值；非法一律报错（静默忽略会让用户以为"我的举报里就这些"） */
+    private String normalizeStatus(String status) {
+        if (status == null || status.isBlank()) {
+            return null;
+        }
+        String v = status.trim();
+        if (com.campus.treehole.enums.ReportStatus.fromCode(v) == null) {
+            throw new BizException(ErrorCode.PARAM_ERROR,
+                    "status 只能是 pending / processing / valid / invalid / duplicate");
+        }
+        return v;
+    }
+
+    private int normalizeSize(Integer size) {
+        if (size == null) {
+            return DEFAULT_SIZE;
+        }
+        if (size < 1) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "size 必须为正整数");
+        }
+        if (size > MAX_SIZE) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "size 最大为 " + MAX_SIZE);
+        }
+        return size;
+    }
+
+    private Long normalizeCursor(Long cursor) {
+        if (cursor == null) {
+            return null;
+        }
+        if (cursor <= 0) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "cursor 必须为正整数");
+        }
+        return cursor;
+    }
 }
