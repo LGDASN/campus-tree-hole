@@ -47,6 +47,7 @@ public class AiServiceImpl implements AiService {
     private final CommentMapper commentMapper;
     private final AnonymousIdentityMapper identityMapper;
     private final ObjectMapper objectMapper;
+    private final com.campus.treehole.ai.AiProperties aiProperties;
 
     private static final int DEFAULT_SIZE = 20;
     private static final int MAX_SIZE = 100;
@@ -280,5 +281,83 @@ public class AiServiceImpl implements AiService {
             throw new BizException(ErrorCode.PARAM_ERROR, "cursor 必须为正整数");
         }
         return cursor;
+    }
+    // ==================================================================================
+    //  3.10.3 / 3.10.4 AI 配置
+    // ==================================================================================
+
+    @Override
+    public com.campus.treehole.dto.response.AiConfigResponse getConfig() {
+        return currentConfig();
+    }
+
+    /**
+     * 修改 AI 配置（部分更新）。
+     *
+     * <p><b>⭐ 为什么先把 before 抄一份</b>：审计要求"前后快照"。
+     * 配置是内存单例，改完就再也拿不到旧值了 ——
+     * <b>不先拍快照，事后没有任何办法回答"改之前阈值是多少"</b>。
+     */
+    @Override
+    public com.campus.treehole.dto.response.AiConfigUpdateResponse updateConfig(
+            com.campus.treehole.dto.request.AiConfigRequest request) {
+        com.campus.treehole.dto.response.AiConfigResponse before = currentConfig();
+
+        // ---- 部分更新：只改传了的字段 ----
+        if (request.getAuditEnabled() != null) {
+            aiProperties.setAuditEnabled(request.getAuditEnabled());
+        }
+        if (request.getAuditThreshold() != null) {
+            aiProperties.setAuditThreshold(request.getAuditThreshold().doubleValue());
+        }
+        if (request.getAuditTimeoutMs() != null) {
+            aiProperties.setAuditTimeoutMs(request.getAuditTimeoutMs());
+        }
+        if (request.getReplyEnabled() != null) {
+            aiProperties.setReplyEnabled(request.getReplyEnabled());
+        }
+        if (request.getReplyTimeoutMs() != null) {
+            aiProperties.setReplyTimeoutMs(request.getReplyTimeoutMs());
+        }
+        if (request.getReplyDailyLimit() != null) {
+            aiProperties.setReplyDailyLimit(request.getReplyDailyLimit());
+        }
+        if (request.getFallbackTemplates() != null) {
+            // ⚠️ 传空数组 = 清空自定义模板，回退到内置模板（这是有意义的操作，不是"未传"）
+            aiProperties.setFallbackTemplates(new java.util.ArrayList<>(request.getFallbackTemplates()));
+        }
+
+        com.campus.treehole.dto.response.AiConfigResponse after = currentConfig();
+        log.info("AI 配置已更新：auditEnabled={}, threshold={}, replyEnabled={}, dailyLimit={}, 模板数={}",
+                after.getAuditEnabled(), after.getAuditThreshold(), after.getReplyEnabled(),
+                after.getReplyDailyLimit(), after.getFallbackTemplates().size());
+
+        com.campus.treehole.dto.response.AiConfigUpdateResponse resp =
+                new com.campus.treehole.dto.response.AiConfigUpdateResponse();
+        resp.setBefore(before);
+        resp.setAfter(after);
+        return resp;
+    }
+
+    /**
+     * 读取当前配置。
+     *
+     * <p><b>⭐⭐ 绝不把 {@code apiKey} 放进返回对象</b>，只给"是否已配置"的布尔值。
+     * 脱敏形式（{@code sk-****abcd}）也不给 —— 见 {@code AiConfigResponse} 类注释。
+     */
+    private com.campus.treehole.dto.response.AiConfigResponse currentConfig() {
+        com.campus.treehole.dto.response.AiConfigResponse c =
+                new com.campus.treehole.dto.response.AiConfigResponse();
+        c.setAuditEnabled(aiProperties.isAuditEnabled());
+        c.setAuditThreshold(BigDecimal.valueOf(aiProperties.getAuditThreshold()));
+        c.setAuditTimeoutMs(aiProperties.getAuditTimeoutMs());
+        c.setReplyEnabled(aiProperties.isReplyEnabled());
+        c.setReplyTimeoutMs(aiProperties.getReplyTimeoutMs());
+        c.setReplyDailyLimit(aiProperties.getReplyDailyLimit());
+        c.setProvider(aiProperties.providerTag());
+        // ⭐ 拷贝一份，避免外部通过这个 list 反向改到配置对象
+        c.setFallbackTemplates(new ArrayList<>(aiProperties.getFallbackTemplates()));
+        c.setApiKeyConfigured(aiProperties.hasApiKey());
+        return c;
     }
 }

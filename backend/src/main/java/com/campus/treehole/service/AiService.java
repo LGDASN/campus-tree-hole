@@ -57,4 +57,33 @@ public interface AiService {
      * @throws com.campus.treehole.common.exception.BizException {@code 10004} 记录不存在
      */
     void markFalsePositive(Long labelId, boolean falsePositive);
+    /**
+     * 查询 AI 运行时配置 —— {@code GET /ai/config}（3.10.3）。
+     *
+     * <p><b>⭐⭐⭐ 返回体不含 {@code apiKey}</b>（连脱敏形式都没有），
+     * 只给 {@code apiKeyConfigured} 布尔值。理由见 {@code AiConfigResponse} 类注释。
+     *
+     * @return 当前配置
+     */
+    com.campus.treehole.dto.response.AiConfigResponse getConfig();
+
+    /**
+     * 修改 AI 配置 —— {@code PUT /ai/config}（3.10.4）。
+     *
+     * <p><b>⭐⭐ 部分更新语义</b>：未传的字段保持不变。
+     * 若做成"全量覆盖"，前端只想关开关却漏传阈值时，<b>阈值会被重置</b> ——
+     * 而阈值直接决定"多少内容转人工"，这种意外非常危险。
+     *
+     * <p><b>⭐⭐ 必须可追溯</b>（文档要求 {@code EDIT_AI_CONFIG} 含前后快照）：
+     * 阈值改错会导致<b>审核量爆炸或违规内容漏放</b>，
+     * 因此返回 {@code before/after} 供审计切面写快照（见 {@code AiConfigUpdateResponse}）。
+     *
+     * <p><b>⭐ 改完立即生效</b>：配置是内存单例（{@code AiProperties}），
+     * 下一次 AI 调用就读到新值 —— <b>不需要"热更新"机制</b>，因为这个读取频率低、代价可忽略。
+     *
+     * @param request 变更项（全部可选）
+     * @return 修改前后两份配置
+     */
+    com.campus.treehole.dto.response.AiConfigUpdateResponse updateConfig(
+            com.campus.treehole.dto.request.AiConfigRequest request);
 }

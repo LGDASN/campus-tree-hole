@@ -3,8 +3,12 @@ package com.campus.treehole.controller;
 import com.campus.treehole.common.annotation.LogOperation;
 import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.common.result.Result;
+import com.campus.treehole.dto.request.AiConfigRequest;
+import com.campus.treehole.dto.response.AiConfigResponse;
+import com.campus.treehole.dto.response.AiConfigUpdateResponse;
 import com.campus.treehole.dto.request.AiLabelFalsePositiveRequest;
 import com.campus.treehole.dto.response.AiLabelResponse;
+import com.campus.treehole.security.annotation.RequireAdmin;
 import com.campus.treehole.security.annotation.RequireAuditor;
 import com.campus.treehole.service.AiService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -115,5 +119,69 @@ public class AiController {
                                           @Valid @RequestBody AiLabelFalsePositiveRequest request) {
         aiService.markFalsePositive(id, request.getFalsePositive());
         return Result.success(null);
+    }
+    /**
+     * 查询 AI 配置 —— {@code GET /ai/config}（3.10.3）。
+     *
+     * <p><b>⚠️ 本接口是 {@code @RequireAdmin}</b>（不是审核员）：
+     * 配置里有阈值与限额，能改它就能影响"多少内容被转人工"，
+     * 属于<b>规则制定权</b>，与词库管理同级。
+     */
+    @Operation(summary = "查询 AI 配置",
+            description = """
+                    查询 AI 能力的运行时配置（开关、阈值、超时、日限额、兜底模板）。
+
+                    **⭐⭐⭐ 响应体不含 `apiKey`**（连脱敏形式都没有），只给 `apiKeyConfigured` 布尔值：
+                    ① 脱敏只是「看起来安全」，前后缀足以缩小暴力枚举范围；
+                    ② 前端没有使用它的场景（只需知道「配没配」）；
+                    ③ 只要回显一次，它就可能出现在网络面板、代理日志、截图里。
+                    **密钥的生命周期应完全在部署侧（环境变量），而不是在管理界面里。**
+
+                    **⭐ 配置化的第一目的是「能关掉」**：AI 出问题时一键停用、不必改代码重启。
+                    答辩现场若 AI 不可用，直接关掉即可演示「AI 是增强而非依赖」。
+
+                    **错误码**：`10003`（非管理员）· `10002`（未登录）。
+                    """)
+    @RequireAdmin
+    @GetMapping("/ai/config")
+    public Result<AiConfigResponse> getConfig() {
+        return Result.success(aiService.getConfig());
+    }
+
+    /**
+     * 修改 AI 配置 —— {@code PUT /ai/config}（3.10.4）。
+     *
+     * <p><b>⭐⭐ 必须记 {@code EDIT_AI_CONFIG} 且含前后快照</b>：
+     * 阈值直接决定"多少内容会被转人工"，<b>改错会导致审核量爆炸或违规内容漏放</b>。
+     *
+     * <p><b>⚠️ 响应 {@code data} 不是 null</b>（与文档示例不同）：
+     * 操作日志的切面只能从<b>返回值</b>取快照，要满足"前后快照"就必须返回 before/after ——
+     * 详见 {@code AiConfigUpdateResponse} 类注释。顺带好处：前端可直接用返回值刷新界面。
+     */
+    @Operation(summary = "修改 AI 配置",
+            description = """
+                    修改 AI 配置（开关、阈值、超时、日限额、兜底模板）。**全部字段可选 = 部分更新**。
+
+                    **⭐⭐ 为什么必须部分更新**：前端可能只想关掉开关，
+                    不该被迫回传整份配置 —— 那有「没传的字段被重置」的风险。
+                    而阈值一旦被意外重置，**审核队列可能瞬间被灌满**。
+
+                    **⭐⭐ 必须记 `EDIT_AI_CONFIG` 且含前后快照**：
+                    阈值改错会让审核量爆炸或违规内容漏放，必须可追溯谁在什么时候改的。
+                    ⚠️ 响应 `data` 为 `{before, after}` 而文档写 `null` ——
+                    因为审计切面只能从返回值取快照，详见 `AiConfigUpdateResponse` 说明。
+
+                    **⭐ 各字段都有上下界**：阈值 0.1~1.0、超时 1000~10000ms（回复到 15000）、
+                    日限额 0~10000、模板最多 5 条且单条 ≤100 字。
+                    **一个手滑就能造成灾难**（阈值传 0 → 全部转人工；传 1 → 全部漏放）。
+
+                    **错误码**：`10001`（越界、模板超限）· `10003`（非管理员）。
+                    """)
+    @LogOperation(action = "EDIT_AI_CONFIG", target = "ai_config",
+            reason = "管理员修改 AI 运行时配置")
+    @RequireAdmin
+    @PutMapping("/ai/config")
+    public Result<AiConfigUpdateResponse> updateConfig(@Valid @RequestBody AiConfigRequest request) {
+        return Result.success(aiService.updateConfig(request));
     }
 }
