@@ -34,6 +34,7 @@ import com.campus.treehole.mapper.UserMapper;
 import com.campus.treehole.service.AuthService;
 import com.campus.treehole.service.CommentService;
 import com.campus.treehole.service.IdentityView;
+import com.campus.treehole.service.NotificationService;
 import com.campus.treehole.service.WordFilterService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -57,6 +58,7 @@ public class CommentServiceImpl implements CommentService {
     private final AnonymousIdentityMapper identityMapper;
     private final LikeRecordMapper likeRecordMapper;
     private final PostMapper postMapper;
+    private final NotificationService notificationService;
     private final UserMapper userMapper;
     private final WordFilterService wordFilterService;
     private final AuthService authService;
@@ -144,6 +146,13 @@ public class CommentServiceImpl implements CommentService {
         comment.setStatus(needAudit ? PostStatus.PENDING.getCode() : PostStatus.PUBLISHED.getCode());
         comment.setCreatedAt(now);
         commentMapper.insert(comment);
+
+        // ---- 7.1 ⭐ 通知：评论帖子 → 通知帖子作者；回复评论 → 通知该评论作者 ----
+        //    ⚠️ 通知文案**不含任何身份**（写「有人回复了你的树洞」，不给昵称）——
+        //       通知是最容易被忽略的泄露通道：昵称 + 时间序列能推断出活跃规律。
+        //    ⚠️ 也不通知自己（自己回复自己的帖子不该收到通知）。
+        //    ⚠️ 通知失败绝不影响评论：失败在 NotificationService 内部被吞掉并记 warn。
+        notificationService.notifyComment(postId, comment.getId(), parentId, userId);
 
         // ---- 8. 帖子评论数原子自增 ----
         //    ⚠️ 待审评论也计入 comment_count：

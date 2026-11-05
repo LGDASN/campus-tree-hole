@@ -45,6 +45,7 @@ import com.campus.treehole.service.IdentityView;
 import com.campus.treehole.service.PostService;
 import com.campus.treehole.service.AiAuditService;
 import com.campus.treehole.service.AiReplyService;
+import com.campus.treehole.service.NotificationService;
 import com.campus.treehole.service.WordFilterService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -85,6 +86,7 @@ public class PostServiceImpl implements PostService {
     private final WordFilterService wordFilterService;
     private final AiAuditService aiAuditService;
     private final AiReplyService aiReplyService;
+    private final NotificationService notificationService;
     private final AuthService authService;
     private final CacheUtil cacheUtil;
 
@@ -1314,6 +1316,12 @@ public class PostServiceImpl implements PostService {
         PostInteractionResponse resp = new PostInteractionResponse();
         resp.setLiked(!cancel);
         resp.setLikeCount(result[1]);
+        // ---- ⭐ 通知作者（聚合：5 人点赞只有 1 条「5 人赞了你的树洞」）----
+        //    ⚠️ 只在"状态真的改变"且是点赞（非取消）时通知：
+        //       重复点赞不发通知（否则连点两次就多一条通知）
+        if (result[0] > 0 && !cancel) {
+            notificationService.notifyLike(postId, viewerUserId);
+        }
         // ⚠️ 收藏相关字段刻意留 null（本接口契约只返回 liked + likeCount）
         return resp;
     }
@@ -1330,6 +1338,10 @@ public class PostServiceImpl implements PostService {
         PostInteractionResponse resp = new PostInteractionResponse();
         resp.setFavorited(!cancel);
         resp.setFavoriteCount(result[1]);
+        // ---- ⭐ 通知作者（收藏同样聚合）----
+        if (result[0] > 0 && !cancel) {
+            notificationService.notifyFavorite(postId, viewerUserId);
+        }
         return resp;
     }
 
