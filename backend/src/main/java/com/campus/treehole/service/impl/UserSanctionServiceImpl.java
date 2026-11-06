@@ -76,4 +76,30 @@ public class UserSanctionServiceImpl implements UserSanctionService {
                 .set(User::getStatus, "limited"));
         log.info("限流生效：userId={}", userId);
     }
+    /**
+     * 任意状态设置（管理端 3.11.2）。
+     *
+     * <p><b>⭐⭐ 必须用 UpdateWrapper 显式 set</b>：{@code normal} 与"永久封禁"都要把
+     * {@code ban_until} 写成 {@code NULL}，而 {@code updateById} 默认会<b>跳过 null 字段</b>
+     * （{@code FieldStrategy.NOT_NULL}）—— 那会让"解禁"变成"什么都没改"，
+     * 用户明明该恢复却仍然发不了帖，<b>而且不报错</b>。
+     * 这个坑在阶段四任务 8 已经踩过一次。
+     */
+    @Override
+    public void applyStatus(Long userId, String status, LocalDateTime banUntil, String reason) {
+        if (userId == null) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "目标用户不能为空");
+        }
+        LambdaUpdateWrapper<User> wrapper = new LambdaUpdateWrapper<User>()
+                .eq(User::getId, userId)
+                .set(User::getStatus, status)
+                // ⭐ 显式写 null：normal / 永久封禁都必须真正落成 NULL
+                .set(User::getBanUntil, banUntil);
+        // ⭐ reason 为 null 表示"不改动已有 ban_reason"（normal 时保留处罚历史）
+        if (reason != null) {
+            wrapper.set(User::getBanReason, reason);
+        }
+        userMapper.update(null, wrapper);
+        log.info("账号状态已更新：userId={}, status={}, banUntil={}", userId, status, banUntil);
+    }
 }

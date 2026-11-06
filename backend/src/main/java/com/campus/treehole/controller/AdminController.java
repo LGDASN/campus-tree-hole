@@ -4,6 +4,14 @@ import com.campus.treehole.common.result.PageResult;
 import com.campus.treehole.common.result.Result;
 import com.campus.treehole.dto.response.UserListItemResponse;
 import com.campus.treehole.security.annotation.RequireAdmin;
+import com.campus.treehole.common.annotation.LogOperation;
+import com.campus.treehole.dto.request.AdminUserStatusRequest;
+import com.campus.treehole.dto.response.AdminUserStatusResponse;
+import com.campus.treehole.security.UserContext;
+import jakarta.validation.Valid;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
 import com.campus.treehole.service.AdminService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -72,5 +80,50 @@ public class AdminController {
             @RequestParam(required = false) Integer page,
             @RequestParam(required = false) Integer size) {
         return Result.success(adminService.listUsers(phone, school, status, role, page, size));
+    }
+    /**
+     * 禁言 / 封禁 / 解禁 —— {@code PUT /admin/users/{id}/status}（3.11.2）。
+     *
+     * <p><b>⭐⭐ 必须记审计日志</b>：账号处置是<b>影响最大的写操作之一</b>
+     * （用户可能立刻无法发言），必须可追溯谁在什么时候以什么理由做的。
+     *
+     * <p><b>⚠️ {@code action} 用固定的 {@code EDIT_USER_STATUS}</b>：
+     * 注解的 action 是静态字符串，无法按 {@code status} 动态取值；
+     * <b>具体状态在 {@code user.status}（权威数据源）与本次日志的快照里</b>。
+     * 不为日志粒度去改共享的切面基础设施（同 3.8.3 的处置接口）。
+     */
+    @Operation(summary = "禁言 / 封禁 / 解禁",
+            description = """
+                    修改用户账号状态：禁言（`muted`）、限流（`limited`）、封禁（`banned`）、
+                    恢复正常（`normal`）。
+
+                    **⭐⭐⭐ 禁止处置管理员账号**（返回 `10003`）：
+                    看似多余，但**这是防止权限滥用/误操作的最后一道闸** ——
+                    如果只有一个管理员账号，误操作会让**自己把自己封了（无法恢复）**。
+
+                    **⭐⭐ `reason` 必填且告知用户**（BR-033）：用户收到「你被禁言 7 天」
+                    必须同时知道原因，否则只会引发申诉与投诉。
+
+                    **⭐⭐ 到期自动解除由定时任务负责**：`ban_until` 记录到期时间，
+                    每分钟扫描 `ban_until <= NOW(3) AND status IN ('muted','banned')` 并恢复 `normal`。
+                    **不做「登录时判断是否过期」** —— 那样长期不登录的用户状态会一直挂着，
+                    管理端列表看不到真实状态。
+
+                    **⭐ 限流（`limited`）比禁言温和**：内容可发布但**不进首页列表**，
+                    适合「内容质量差但没违规」的场景。
+
+                    **⭐ `banDays=0` 表示永久**：此时 `banUntil` 为 null，只能人工解禁。
+
+                    **错误码**：`10001`（`status` 非法、缺 `banDays`、天数越界、原因为空）·
+                    `10003`（目标是管理员）· `10004`（用户不存在）。
+                    """)
+    @LogOperation(action = "EDIT_USER_STATUS", target = "user",
+            reason = "#request.reason", targetId = "#id")
+    @PutMapping("/admin/users/{id}/status")
+    public Result<AdminUserStatusResponse> updateUserStatus(
+            @PathVariable Long id,
+            @Valid @RequestBody AdminUserStatusRequest request) {
+        Long operatorId = UserContext.requireUserId();
+        return Result.success(adminService.updateUserStatus(operatorId, id, request));
     }
 }

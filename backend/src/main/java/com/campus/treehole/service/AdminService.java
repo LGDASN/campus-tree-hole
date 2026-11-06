@@ -37,4 +37,27 @@ public interface AdminService {
      */
     PageResult<UserListItemResponse> listUsers(String phone, String school, String status,
                                                String role, Integer page, Integer size);
+    /**
+     * 修改用户账号状态 —— {@code PUT /admin/users/{id}/status}（3.11.2）。
+     *
+     * <p><b>⭐⭐⭐ 禁止处置管理员账号</b>：看似多余，但这是防止权限滥用/误操作的
+     * <b>最后一道闸</b> —— 如果只有一个管理员账号，误操作会让<b>自己把自己封了（无法恢复）</b>。
+     *
+     * <p><b>⭐⭐ {@code reason} 必填且同步告知用户</b>（BR-033）。
+     *
+     * <p><b>⭐⭐ 到期自动解除由定时任务负责</b>：{@code ban_until} 记录到期时间，
+     * 每分钟扫描并恢复为 {@code normal}。**不在登录时判断是否过期** ——
+     * 那样长期不登录的用户状态会一直挂着，管理端列表看不到真实状态。
+     *
+     * @param operatorId 操作人（用于「不能处置管理员」与「不能处置自己」的判断，可空）
+     * @param userId     目标用户
+     * @param request    目标状态 + 天数 + 原因
+     * @return 变更后的状态与解禁时间
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 用户不存在 · {@code 10003} 目标是管理员 ·
+     *         {@code 10001} 状态非法 / 缺 {@code banDays} / 越界 / 原因为空
+     */
+    com.campus.treehole.dto.response.AdminUserStatusResponse updateUserStatus(
+            Long operatorId, Long userId,
+            com.campus.treehole.dto.request.AdminUserStatusRequest request);
 }

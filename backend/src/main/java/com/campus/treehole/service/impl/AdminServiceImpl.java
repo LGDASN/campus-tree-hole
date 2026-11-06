@@ -11,6 +11,8 @@ import com.campus.treehole.entity.Post;
 import com.campus.treehole.entity.User;
 import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.mapper.UserMapper;
+import com.campus.treehole.service.UserSanctionService;
+import java.time.LocalDateTime;
 import com.campus.treehole.service.AdminService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +33,12 @@ public class AdminServiceImpl implements AdminService {
 
     private final UserMapper userMapper;
     private final PostMapper postMapper;
+
+    /**
+     * ⭐ 账号状态的**唯一写入口**（项目硬约束第 6 条）。
+     * 本类只判断"该不该改"，"怎么改"交给它 —— 两件事的变更理由完全不同。
+     */
+    private final UserSanctionService sanctionService;
 
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 100;
@@ -231,5 +239,78 @@ public class AdminServiceImpl implements AdminService {
                     "手机号需完整填写（11 位），不支持按号段模糊查询");
         }
         return v;
+    }
+    // ==================================================================================
+    //  3.11.2 禁言 / 封禁 / 解禁
+    // ==================================================================================
+
+    /** {@code muted} / {@code banned} 必须带天数 */
+    private static final List<String> DAYS_REQUIRED_STATUS = List.of("muted", "banned");
+
+    /** 处置天数上限（与文档一致） */
+    private static final int MAX_BAN_DAYS = 365;
+
+    @Override
+    public com.campus.treehole.dto.response.AdminUserStatusResponse updateUserStatus(
+            Long operatorId, Long userId,
+            com.campus.treehole.dto.request.AdminUserStatusRequest request) {
+
+        // ---- 1. 目标用户必须存在 ----
+        User target = userMapper.selectById(userId);
+        if (target == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "用户不存在或已注销");
+        }
+
+        // ---- 2. ⭐⭐⭐ 保护性约束：不能处置管理员账号 ----
+        if ("admin".equals(target.getRole())) {
+            log.warn("⭐ 拦截一次针对管理员账号的处置：operatorId={}, targetId={}", operatorId, userId);
+            throw new BizException(ErrorCode.FORBIDDEN,
+                    "不能处置管理员账号 —— 这是防止误操作把自己或同伴封禁的最后一道闸");
+        }
+
+        // ---- 3. 校验状态与天数（跨字段条件约束）----
+        String status = request.getStatus() == null ? null : request.getStatus().trim();
+        if (status == null || !ALLOWED_STATUS.contains(status)) {
+            throw new BizException(ErrorCode.PARAM_ERROR,
+                    "status 只能是 normal / muted / limited / banned");
+        }
+        Integer banDays = request.getBanDays();
+        LocalDateTime banUntil = null;
+        if (DAYS_REQUIRED_STATUS.contains(status)) {
+            if (banDays == null) {
+                throw new BizException(ErrorCode.PARAM_ERROR,
+                        "禁言/封禁必须指定天数（0 表示永久）");
+            }
+            if (banDays < 0 || banDays > MAX_BAN_DAYS) {
+                throw new BizException(ErrorCode.PARAM_ERROR,
+                        "处置天数只能是 0（永久）或 1~" + MAX_BAN_DAYS);
+            }
+            // ⭐ 0 表示永久 → banUntil 为 null（不设到期时间，只能人工解禁）
+            banUntil = banDays == 0 ? null : LocalDateTime.now().plusDays(banDays);
+        }
+
+        // ---- 4. 记录变更前状态（审计快照需要）----
+        String previousStatus = target.getStatus();
+        LocalDateTime previousBanUntil = target.getBanUntil();
+
+        // ---- 5. ⭐ 写入统一走 UserSanctionService（硬约束第 6 条）----
+        //    本类不直接改 user 表：那样会出现"两个地方能改账号状态"，
+        //    将来加横切逻辑（审计/通知）时必然漏掉一处。
+        //    ⚠️ normal 时传 reason=null → 保留 ban_reason 作为处罚历史
+        String reasonToStore = "normal".equals(status) ? null : request.getReason().trim();
+        sanctionService.applyStatus(userId, status, banUntil, reasonToStore);
+
+        log.info("账号状态已修改：operatorId={}, targetId={}, {} → {}, banUntil={}, 原因={}",
+                operatorId, userId, previousStatus, status, banUntil, reasonToStore);
+
+        // ---- 6. 组装响应（含前后快照供审计）----
+        com.campus.treehole.dto.response.AdminUserStatusResponse resp =
+                new com.campus.treehole.dto.response.AdminUserStatusResponse();
+        resp.setUserId(userId);
+        resp.setStatus(status);
+        resp.setBanUntil(banUntil);
+        resp.setPreviousStatus(previousStatus);
+        resp.setPreviousBanUntil(previousBanUntil);
+        return resp;
     }
 }

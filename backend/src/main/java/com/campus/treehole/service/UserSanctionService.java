@@ -59,4 +59,25 @@ public interface UserSanctionService {
      * @param userId 被限流用户
      */
     void limit(Long userId);
+    /**
+     * 按管理端的**任意状态**设置账号状态（3.11.2）—— 唯一的"万能"入口。
+     *
+     * <p><b>⭐ 为什么管理端要复用本接口而不是自己改 {@code user} 表</b>：
+     * 项目硬约束第 6 条：「任何需要改 {@code user.status} / {@code ban_until} /
+     * {@code ban_reason} 的地方，只调 {@code UserSanctionService}」。
+     * 若这里另开一条写入路径，就出现了"两个地方能改账号状态"，
+     * 而将来要加"处置时必须同时写审计/发通知"这类横切逻辑时，<b>必然会漏掉其中一处</b>。
+     *
+     * <p><b>⚠️ 本方法不做策略校验</b>（例如"不能处置管理员"）：
+     * 那是调用方（管理端）的业务规则。本方法只负责<b>把状态写对</b>。
+     * <b>把"能写什么"与"该不该写"分开，两者的变更理由完全不同。</b>
+     *
+     * @param userId   目标用户
+     * @param status   {@code normal} / {@code muted} / {@code limited} / {@code banned}
+     * @param banUntil 解禁时间；{@code null} 表示永久或不适用
+     *                 （{@code normal} / {@code limited} 传 {@code null}）
+     * @param reason   处置原因（会展示给用户）；{@code null} 表示**不改动**已有的 ban_reason
+     *                 （{@code normal} 时用它保留处罚历史）
+     */
+    void applyStatus(Long userId, String status, LocalDateTime banUntil, String reason);
 }
