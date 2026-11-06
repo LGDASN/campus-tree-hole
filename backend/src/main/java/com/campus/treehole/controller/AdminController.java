@@ -14,6 +14,9 @@ import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import com.campus.treehole.dto.response.OperationLogResponse;
 import com.campus.treehole.service.OperationLogService;
+import com.campus.treehole.dto.request.ParamConfigRequest;
+import com.campus.treehole.dto.response.ParamConfigResponse;
+import com.campus.treehole.dto.response.ParamConfigUpdateResponse;
 import com.campus.treehole.service.AdminService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -178,5 +181,63 @@ public class AdminController {
             @RequestParam(required = false) Integer size) {
         return Result.success(operationLogService.listLogs(
                 operatorId, action, targetType, targetId, startTime, endTime, page, size));
+    }
+    /**
+     * 查询系统参数 —— {@code GET /admin/params}（3.11.4）。
+     */
+    @Operation(summary = "查询系统参数",
+            description = """
+                    查询系统运行参数（TTL 档位、频率限额、AI 阈值）。
+
+                    **⭐ 参数集中返回，前端不写死**：TTL 档位、限流阈值这类参数
+                    **运营需要在试运行期间按实际情况调整**，集中管理避免「改一个参数要改多处代码」。
+
+                    **⭐ `ttlOptions` 里 `0` 表示永久**：用 `0` 而不是 `null`
+                    是因为前端下拉框的 value 统一为数字更好处理；
+                    服务端收到 `0` 会转成 `ttl_seconds = null` 落库。
+
+                    **⭐ `aiAuditThreshold` 与 `GET /ai/config` 读的是同一个值**：
+                    文档要求「两处读同一个值，改任意一处都生效，
+                    **不要做成两个独立的存储**」—— 本实现读写的是同一个 `AiProperties` 字段。
+
+                    **错误码**：`10003`（非管理员）。
+                    """)
+    @GetMapping("/admin/params")
+    public Result<ParamConfigResponse> getParams() {
+        return Result.success(adminService.getParams());
+    }
+
+    /**
+     * 修改系统参数 —— {@code PUT /admin/params}（3.11.5）。
+     */
+    @Operation(summary = "修改系统参数",
+            description = """
+                    修改系统运行参数。**全部字段可选 = 部分更新**。
+
+                    **⭐⭐ 必须校验 `defaultTtl ∈ ttlOptions`**：否则前端下拉框**选不中默认值**，
+                    用户会看到一个「没有选中项」的 TTL 选择器 ——
+                    而这是**配置之间的引用一致性**，不会有任何报错提示。
+
+                    **⭐⭐ `ttlOptions` 必须含 `0`（永久）**：否则用户**无法选择永久保留**，
+                    而那是一个明确的隐私承诺（「我选永久就不会被删」）。
+
+                    **⭐⭐ 限流值必须在 1~1000 之间**：**误填 `0` 等于禁言全站**
+                    （所有请求都超限），误填 `999999` 等于没有限制 ——
+                    一个手滑就能造成全站不可用。
+
+                    **⭐⭐ 必须记 `EDIT_PARAM` 含前后快照**：限流改动直接影响全站体验，
+                    事后必须能回答「改之前是多少、什么时候改的、谁改的」。
+                    ⚠️ 响应 `data` 为 `{before, after}` 而文档写 `null` ——
+                    因为审计切面只能从返回值取快照。
+
+                    **错误码**：`10001`（`defaultTtl` 不在档位内、档位不含 0、
+                    限流值越界、阈值超范围）· `10003`（非管理员）。
+                    """)
+    @LogOperation(action = "EDIT_PARAM", target = "config",
+            reason = "管理员修改系统参数")
+    @PutMapping("/admin/params")
+    public Result<ParamConfigUpdateResponse> updateParams(
+            @Valid @RequestBody ParamConfigRequest request) {
+        return Result.success(adminService.updateParams(request));
     }
 }

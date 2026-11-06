@@ -49,6 +49,7 @@ public class ReportServiceImpl implements ReportService {
     private final CommentMapper commentMapper;
     private final CacheUtil cacheUtil;
     private final ObjectMapper objectMapper;
+    private final com.campus.treehole.config.SystemParams systemParams;
 
     /** 举报频率上限：30 次/小时 */
     private static final long REPORT_LIMIT_PER_HOUR = 30;
@@ -185,7 +186,7 @@ public class ReportServiceImpl implements ReportService {
             log.warn("[降级] 举报限流不可用（Redis 异常），本次放行：userId={}", userId);
             return;
         }
-        if (used > REPORT_LIMIT_PER_HOUR) {
+        if (used > systemParams.getReportRateLimit().getPerHour()) {
             throw new BizException(ErrorCode.RATE_LIMITED, "举报太频繁了，请稍后再试");
         }
     }

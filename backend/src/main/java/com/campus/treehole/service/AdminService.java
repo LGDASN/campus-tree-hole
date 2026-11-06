@@ -60,4 +60,29 @@ public interface AdminService {
     com.campus.treehole.dto.response.AdminUserStatusResponse updateUserStatus(
             Long operatorId, Long userId,
             com.campus.treehole.dto.request.AdminUserStatusRequest request);
+    /**
+     * 查询系统参数 —— {@code GET /admin/params}（3.11.4）。
+     *
+     * <p><b>⚠️ {@code aiAuditThreshold} 读的是 {@code AiProperties}</b>，
+     * 与 {@code GET /ai/config} 同源（文档要求"不要做成两个独立的存储"）。
+     *
+     * @return 全站参数总览
+     */
+    com.campus.treehole.dto.response.ParamConfigResponse getParams();
+
+    /**
+     * 修改系统参数 —— {@code PUT /admin/params}（3.11.5）。
+     *
+     * <p><b>⭐⭐ 必须校验 {@code defaultTtl ∈ ttlOptions}</b>：
+     * 否则前端下拉框选不中默认值，用户会看到一个"没有选中项"的 TTL 选择器 ——
+     * <b>这类"配置之间的引用一致性"是最容易漏的校验</b>。
+     *
+     * <p><b>⭐⭐ 限流值必须有上下界</b>：误填 {@code 0} 等于<b>禁言全站</b>，
+     * 误填 {@code 999999} 等于没有限制。
+     *
+     * @param request 变更项（全部可选）
+     * @return 变更前后两份参数（供审计快照）
+     */
+    com.campus.treehole.dto.response.ParamConfigUpdateResponse updateParams(
+            com.campus.treehole.dto.request.ParamConfigRequest request);
 }

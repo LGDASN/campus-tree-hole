@@ -40,6 +40,11 @@ public class AdminServiceImpl implements AdminService {
      */
     private final UserSanctionService sanctionService;
 
+    /** ⭐ 全站运行参数（限流阈值 / TTL 档位）—— 唯一的读入口 */
+    private final com.campus.treehole.config.SystemParams params;
+    /** ⭐ AI 阈值与 AI 配置**同源**：这里读写的是同一个 Bean 的同一个字段 */
+    private final com.campus.treehole.ai.AiProperties aiProperties;
+
     private static final int DEFAULT_PAGE_SIZE = 20;
     private static final int MAX_PAGE_SIZE = 100;
 
@@ -312,5 +317,163 @@ public class AdminServiceImpl implements AdminService {
         resp.setPreviousStatus(previousStatus);
         resp.setPreviousBanUntil(previousBanUntil);
         return resp;
+    }
+    // ==================================================================================
+    //  3.11.4 / 3.11.5 系统参数
+    // ==================================================================================
+
+    /** 限流值的上下界：0 等于禁言全站，999999 等于没有限制 */
+    private static final int MIN_RATE = 1;
+    private static final int MAX_RATE = 1000;
+
+    @Override
+    public com.campus.treehole.dto.response.ParamConfigResponse getParams() {
+        return currentParams();
+    }
+
+    /**
+     * 修改系统参数（部分更新）。
+     *
+     * <p><b>⭐⭐⭐ 先把 before 抄一份</b>：参数在内存单例里，改完就拿不到旧值 ——
+     * 而审计要求"前后快照"（限流改错会让全站用户发不出帖，必须可追溯）。
+     */
+    @Override
+    public com.campus.treehole.dto.response.ParamConfigUpdateResponse updateParams(
+            com.campus.treehole.dto.request.ParamConfigRequest request) {
+        com.campus.treehole.dto.response.ParamConfigResponse before = currentParams();
+
+        // ---- 1. TTL 档位 ----
+        if (request.getTtlOptions() != null) {
+            List<Integer> options = request.getTtlOptions();
+            if (options.isEmpty()) {
+                throw new BizException(ErrorCode.PARAM_ERROR, "TTL 档位不能为空");
+            }
+            for (Integer o : options) {
+                if (o == null || o < 0) {
+                    throw new BizException(ErrorCode.PARAM_ERROR, "TTL 档位不能为负数");
+                }
+            }
+            // ⭐⭐⭐ 必须含 0（永久）：否则用户将**无法选择永久保留**，
+            //     而那是一个明确的隐私承诺（"我选永久就不会被删"）
+            if (!options.contains(0)) {
+                throw new BizException(ErrorCode.PARAM_ERROR,
+                        "TTL 档位必须包含 0（永久）—— 否则用户无法选择「永久保留」");
+            }
+            params.setTtlOptions(new ArrayList<>(options));
+        }
+
+        // ---- 2. 默认 TTL 必须落在档位里 ----
+        if (request.getDefaultTtl() != null) {
+            int def = request.getDefaultTtl();
+            List<Integer> options = params.getTtlOptions();
+            // ⭐⭐⭐ 配置之间的引用一致性：默认值不在档位里，
+            //     前端下拉框会**选不中默认值**，用户看到一个"没有选中项"的选择器
+            if (!options.contains(def)) {
+                throw new BizException(ErrorCode.PARAM_ERROR,
+                        "defaultTtl(" + def + ") 必须是 TTL 档位之一：" + options);
+            }
+            params.setDefaultTtl(def);
+        }
+
+        // ---- 3. 各限流值（1~1000）----
+        applyLimit(request.getPostRateLimit(), params.getPostRateLimit(), "postRateLimit", true);
+        applyLimit(request.getCommentRateLimit(), params.getCommentRateLimit(), "commentRateLimit", false);
+        applyLimit(request.getReportRateLimit(), params.getReportRateLimit(), "reportRateLimit", false);
+        applyLimit(request.getSearchRateLimit(), params.getSearchRateLimit(), "searchRateLimit", false);
+        applyLimit(request.getUploadRateLimit(), params.getUploadRateLimit(), "uploadRateLimit", false);
+        applyLimit(request.getRegenerateLimit(), params.getRegenerateLimit(), "regenerateLimit", false);
+
+        // ---- 4. AI 阈值：⭐ 写的是 AiProperties（与 AI 配置**同源**）----
+        if (request.getAiAuditThreshold() != null) {
+            aiProperties.setAuditThreshold(request.getAiAuditThreshold().doubleValue());
+        }
+
+        com.campus.treehole.dto.response.ParamConfigResponse after = currentParams();
+        log.info("系统参数已更新：defaultTtl={}, postPerHour={}, aiThreshold={}",
+                after.getDefaultTtl(), after.getPostRateLimit().getPerHour(), after.getAiAuditThreshold());
+
+        com.campus.treehole.dto.response.ParamConfigUpdateResponse resp =
+                new com.campus.treehole.dto.response.ParamConfigUpdateResponse();
+        resp.setBefore(before);
+        resp.setAfter(after);
+        return resp;
+    }
+
+    /**
+     * 应用一项限流配置（部分更新 + 上下界校验）。
+     *
+     * <p><b>⭐⭐ 为什么必须有上下界</b>：
+     * <ul>
+     *   <li>{@code 0} → <b>等于禁言全站</b>（所有请求都超限），
+     *       而管理员会以为"我只是想严格一点"</li>
+     *   <li>{@code 999999} → 等于没有限制（形同取消防刷）</li>
+     * </ul>
+     * <b>一个手滑就能造成全站不可用，必须由校验拦住。</b>
+     */
+    private void applyLimit(Object requestLimit, Object target, String name, boolean allowDay) {
+        // ⚠️ null 表示"本次不改这一项"（部分更新语义）—— 必须先返回，
+        //    否则下面 getClass() 会 NPE，而它会被 catch 成"参数写入失败"，误导性极强
+        if (requestLimit == null) {
+            return;
+        }
+        // 用反射避免写六个几乎一样的分支（字段结构完全一致）
+        try {
+            Integer perHour = (Integer) requestLimit.getClass().getMethod("getPerHour").invoke(requestLimit);
+            Integer perMinute = (Integer) requestLimit.getClass().getMethod("getPerMinute").invoke(requestLimit);
+            Integer perDay = (Integer) requestLimit.getClass().getMethod("getPerDay").invoke(requestLimit);
+            Integer value = perHour != null ? perHour : perMinute;
+            if (value != null) {
+                checkRate(value, name);
+                target.getClass().getMethod("setPerHour", int.class).invoke(target, value);
+            }
+            if (allowDay && perDay != null) {
+                checkRate(perDay, name + ".perDay");
+                target.getClass().getMethod("setPerDay", Integer.class).invoke(target, perDay);
+            }
+        } catch (BizException e) {
+            throw e;
+        } catch (Exception e) {
+            // ⚠️ 反射失败说明内部结构不一致（不该发生）—— 必须显式报错，
+            //    绝不能"静默跳过"，否则管理员会以为改成功了
+            throw new BizException(ErrorCode.SYSTEM_ERROR, "参数写入失败：" + name);
+        }
+    }
+
+    private void checkRate(int value, String name) {
+        if (value < MIN_RATE || value > MAX_RATE) {
+            throw new BizException(ErrorCode.PARAM_ERROR,
+                    name + " 必须在 " + MIN_RATE + "~" + MAX_RATE + " 之间"
+                            + "（0 等于禁言全站，超大值等于没有限制）");
+        }
+    }
+
+    /** 组装当前参数（⭐ aiAuditThreshold 取自 AiProperties，保证同源） */
+    private com.campus.treehole.dto.response.ParamConfigResponse currentParams() {
+        com.campus.treehole.dto.response.ParamConfigResponse c =
+                new com.campus.treehole.dto.response.ParamConfigResponse();
+        c.setTtlOptions(new ArrayList<>(params.getTtlOptions()));
+        c.setDefaultTtl(params.getDefaultTtl());
+        c.setPostRateLimit(toView(params.getPostRateLimit(), false));
+        c.setCommentRateLimit(toView(params.getCommentRateLimit(), false));
+        c.setReportRateLimit(toView(params.getReportRateLimit(), false));
+        c.setSearchRateLimit(toView(params.getSearchRateLimit(), true));
+        c.setUploadRateLimit(toView(params.getUploadRateLimit(), true));
+        c.setRegenerateLimit(toView(params.getRegenerateLimit(), true));
+        c.setAiAuditThreshold(java.math.BigDecimal.valueOf(aiProperties.getAuditThreshold()));
+        return c;
+    }
+
+    /** 内部结构 → 响应视图（按分钟的场景把数值放进 perMinute，字段名与文档一致） */
+    private com.campus.treehole.dto.response.ParamConfigResponse.LimitView toView(
+            com.campus.treehole.config.SystemParams.Limit limit, boolean perMinute) {
+        com.campus.treehole.dto.response.ParamConfigResponse.LimitView v =
+                new com.campus.treehole.dto.response.ParamConfigResponse.LimitView();
+        if (perMinute) {
+            v.setPerMinute(limit.getPerHour());
+        } else {
+            v.setPerHour(limit.getPerHour());
+        }
+        v.setPerDay(limit.getPerDay());
+        return v;
     }
 }

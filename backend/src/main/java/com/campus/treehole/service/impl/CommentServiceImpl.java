@@ -59,6 +59,7 @@ public class CommentServiceImpl implements CommentService {
     private final LikeRecordMapper likeRecordMapper;
     private final PostMapper postMapper;
     private final NotificationService notificationService;
+    private final com.campus.treehole.config.SystemParams systemParams;
     private final UserMapper userMapper;
     private final WordFilterService wordFilterService;
     private final AuthService authService;
@@ -827,7 +828,7 @@ public class CommentServiceImpl implements CommentService {
             log.warn("[降级] 评论限流不可用（Redis 异常），本次放行：userId={}", userId);
             return;
         }
-        if (used > COMMENT_LIMIT_PER_HOUR) {
+        if (used > systemParams.getCommentRateLimit().getPerHour()) {
             throw new BizException(ErrorCode.RATE_LIMITED, "评论太频繁了，请稍后再试");
         }
     }

@@ -87,6 +87,7 @@ public class PostServiceImpl implements PostService {
     private final AiAuditService aiAuditService;
     private final AiReplyService aiReplyService;
     private final NotificationService notificationService;
+    private final com.campus.treehole.config.SystemParams params;
     private final AuthService authService;
     private final CacheUtil cacheUtil;
 
@@ -1130,7 +1131,7 @@ public class PostServiceImpl implements PostService {
             log.warn("[降级] 搜索限流不可用（Redis 异常），本次放行：userId={}", viewerUserId);
             return;
         }
-        if (used > SEARCH_LIMIT_PER_MINUTE) {
+        if (used > params.getSearchRateLimit().getPerHour()) {
             throw new BizException(ErrorCode.RATE_LIMITED, "搜索太频繁了，请稍后再试");
         }
     }
@@ -1533,7 +1534,7 @@ public class PostServiceImpl implements PostService {
      */
     private int validateTtl(Integer ttl) {
         if (ttl == null) {
-            return DEFAULT_TTL;
+            return params.getDefaultTtl();
         }
         if (!ALLOWED_TTL.contains(ttl)) {
             throw new BizException(ErrorCode.PARAM_ERROR,
@@ -1599,17 +1600,29 @@ public class PostServiceImpl implements PostService {
      * <p><b>Redis 不可用时降级放行</b>：发帖是核心链路，
      * 不能因为限流组件故障而让用户发不出帖 —— 内容安全由敏感词检测兜底。
      */
+    /**
+     * 发帖日限额；{@code null} 表示**不限制**。
+     *
+     * <p><b>⭐ 为什么要区分 "null（不限制）" 与 "0（一次都不许）"</b>：
+     * 若把 null 当 0，配置漏填 perDay 就会让**全站用户一条帖都发不出来** ——
+     * 而这是静默发生的（用户只看到"今天发帖已达上限"）。
+     */
+    private Integer postDayLimit() {
+        return params.getPostRateLimit().getPerDay();
+    }
     private void checkRateLimit(Long userId) {
         long hourUsed = cacheUtil.increment(CacheKeys.ratePost(userId), Duration.ofHours(1));
         if (hourUsed == -1) {
             log.warn("[降级] 发帖限流不可用（Redis 异常），本次放行：userId={}", userId);
             return;
         }
-        if (hourUsed > POST_LIMIT_PER_HOUR) {
+        if (hourUsed > params.getPostRateLimit().getPerHour()) {
             throw new BizException(ErrorCode.RATE_LIMITED, "发帖太频繁了，请稍后再试");
         }
         long dayUsed = cacheUtil.increment(CacheKeys.ratePostDay(userId), Duration.ofDays(1));
-        if (dayUsed != -1 && dayUsed > POST_LIMIT_PER_DAY) {
+        Integer dayLimit = postDayLimit();
+        // ⚠️ 先取出来再判 null：直接拆箱比较在 null 时会 NPE
+        if (dayUsed != -1 && dayLimit != null && dayUsed > dayLimit) {
             throw new BizException(ErrorCode.RATE_LIMITED, "今天发帖已达上限，明天再来吧");
         }
     }

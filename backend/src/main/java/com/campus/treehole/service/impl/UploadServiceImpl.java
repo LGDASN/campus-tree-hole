@@ -43,6 +43,7 @@ public class UploadServiceImpl implements UploadService {
     private final UploadProperties props;
     private final ImageProcessor imageProcessor;
     private final CacheUtil cacheUtil;
+    private final com.campus.treehole.config.SystemParams systemParams;
     /** ⭐ 上传留痕 —— 发帖时的图片归属校验依据（见 UploadRecord 的说明） */
     private final UploadRecordMapper uploadRecordMapper;
 
@@ -85,7 +86,7 @@ public class UploadServiceImpl implements UploadService {
         if (used == -1) {
             // Redis 不可用：降级放行。上传本身有大小与类型校验兜底，不因限流失效而拒绝服务。
             log.warn("[降级] 上传限流不可用（Redis 异常），本次放行");
-        } else if (used > UPLOAD_LIMIT_PER_MINUTE) {
+        } else if (used > systemParams.getUploadRateLimit().getPerHour()) {
             log.warn("上传超限：userId={}, 本分钟第 {} 次", userId, used);
             throw new BizException(ErrorCode.RATE_LIMITED, "上传太频繁了，请稍后再试");
         }
