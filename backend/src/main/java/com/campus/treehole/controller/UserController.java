@@ -7,6 +7,8 @@ import com.campus.treehole.dto.request.PrivacySettingRequest;
 import com.campus.treehole.dto.response.MyPostItemResponse;
 import com.campus.treehole.dto.response.UserInfoResponse;
 import com.campus.treehole.security.annotation.RequireLogin;
+import com.campus.treehole.dto.response.MyCommentItemResponse;
+import com.campus.treehole.dto.response.FeedItemResponse;
 import com.campus.treehole.service.UserService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -148,5 +150,60 @@ public class UserController {
     public Result<Void> updatePrivacy(@Valid @RequestBody PrivacySettingRequest request) {
         userService.updatePrivacy(request);
         return Result.success();
+    }
+    /**
+     * 我的评论 —— {@code GET /user/comments}（3.1.7）。
+     */
+    @Operation(summary = "我的评论",
+            description = """
+                    分页查询当前用户发表过的所有评论，**每条附带所属帖子的摘要**。
+
+                    **⭐⭐ 为什么必须带帖子摘要**：评论脱离上下文没有意义 ——
+                    用户看到「抱抱，期末周大家都这样」想不起来是在回哪个帖。
+                    若只返回 `postId`，前端要为列表里每条评论**再发一次请求**取摘要，
+                    **这是典型的 N+1**。
+
+                    **⭐ `post` 字段可能为 `null`**：原帖被删除后摘要就取不到了 ——
+                    此时前端应显示「原帖已删除」。**不要为了数据完整伪造空帖子对象**，
+                    那会让前端无法区分「帖子还在但内容为空」与「帖子没了」。
+
+                    **⭐ `post.status` 一定要用**：若原帖已销毁（`destroyed`）或屏蔽，
+                    前端应把该评论**置灰且不可点击跳转**，否则会跳到「内容已销毁」页面。
+
+                    **错误码**：`10002`（未登录）。
+                    """)
+    @GetMapping("/comments")
+    public Result<CursorResult<MyCommentItemResponse>> getMyComments(
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(required = false) Integer size) {
+        return Result.success(userService.getMyComments(cursor, size));
+    }
+
+    /**
+     * 我的收藏 —— {@code GET /user/favorites}（3.1.8）。
+     */
+    @Operation(summary = "我的收藏",
+            description = """
+                    分页查询当前用户收藏过的帖子（卡片结构与首页 3.4.4 一致，
+                    前端可复用同一个 `PostCard` 组件）。
+
+                    **⭐⭐⭐ 游标是「收藏记录 ID」而不是「帖子 ID」**：
+                    用户的心理预期是**最近收藏的排前面**，所以排序依据取自 `like_record`。
+                    若用 `post.id` 作游标，**收藏时间顺序与游标顺序不一致，翻页会重复或漏项** ——
+                    而这种 bug 只在翻页时出现，极难发现。
+
+                    **⭐⭐ 不可见的帖子会被过滤掉**（销毁 / 屏蔽 / 待审）：
+                    否则用户点进去会看到空白页。前端无需特殊处理。
+
+                    **⭐ `favorited` 恒为 `true`**（能出现在这里就说明已收藏）；
+                    `liked` 如实反映是否点过赞（收藏了但没点赞是常见情况）。
+
+                    **错误码**：`10002`（未登录）。
+                    """)
+    @GetMapping("/favorites")
+    public Result<CursorResult<FeedItemResponse>> getMyFavorites(
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(required = false) Integer size) {
+        return Result.success(userService.getMyFavorites(cursor, size));
     }
 }

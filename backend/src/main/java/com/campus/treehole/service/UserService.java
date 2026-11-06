@@ -3,6 +3,8 @@ package com.campus.treehole.service;
 import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.ChangePasswordRequest;
 import com.campus.treehole.dto.request.PrivacySettingRequest;
+import com.campus.treehole.dto.response.FeedItemResponse;
+import com.campus.treehole.dto.response.MyCommentItemResponse;
 import com.campus.treehole.dto.response.MyPostItemResponse;
 import com.campus.treehole.dto.response.UserInfoResponse;
 
@@ -72,6 +74,40 @@ public interface UserService {
      * @return 游标分页结果
      */
     CursorResult<MyPostItemResponse> getMyPosts(String status, Long cursor, Integer size);
+
+    /**
+     * 我的评论 —— 对应 {@code GET /user/comments}（3.1.7）。
+     *
+     * <p><b>⭐⭐ 每条必须附带所属帖子的摘要</b>：评论脱离上下文没有意义 ——
+     * 用户看到「抱抱，期末周大家都这样」想不起是在回哪个帖。
+     * 若只返回 {@code postId}，前端要为每条评论再发一次请求，<b>这是典型的 N+1</b>。
+     *
+     * <p><b>⭐ 与 3.1.6 同样的两步查询</b>：{@code comment} 表也只存
+     * {@code anonymous_identity_id}，先查身份、再查评论、最后批量取帖子摘要
+     * （<b>三次查询，与列表长度无关</b>）。
+     *
+     * @param cursor 游标（上一页最后一条的评论 ID）；首页传 null
+     * @param size   每页条数
+     * @return 游标分页结果
+     */
+    CursorResult<MyCommentItemResponse> getMyComments(Long cursor, Integer size);
+
+    /**
+     * 我的收藏 —— 对应 {@code GET /user/favorites}（3.1.8）。
+     *
+     * <p><b>⭐⭐⭐ 游标必须是 {@code like_record.id}，不是 {@code post.id}</b>：
+     * 用户的心理预期是"<b>最近收藏的排前面</b>"，所以排序依据取自收藏记录。
+     * 若用 {@code post.id} 作游标，"收藏时间顺序"与"游标顺序"不一致，
+     * <b>翻页会重复或漏项</b>—— 而这种 bug 极难发现（只在翻页时出现）。
+     *
+     * <p><b>⭐⭐ 必须过滤掉不可见的帖子</b>：收藏后原帖被销毁 / 屏蔽 / 删除的，
+     * <b>不应出现在收藏列表</b>。否则用户点进去看到空白页。
+     *
+     * @param cursor 游标（上一页最后一条的**收藏记录** ID）；首页传 null
+     * @param size   每页条数
+     * @return 游标分页结果（帖子卡片结构，与首页 3.4.4 一致）
+     */
+    CursorResult<FeedItemResponse> getMyFavorites(Long cursor, Integer size);
 
     /**
      * 隐私与通知偏好设置 —— 对应 {@code PUT /user/privacy}（3.1.9）。
