@@ -114,4 +114,87 @@ public interface AuthService {
      *         {@code 10004} 指定帖子不存在
      */
     IdentityView getOrCreateIdentity(Long postId, Long userId);
+
+    /**
+     * 为**新帖**创建并落库一个贴抛匿名身份（供 {@code POST /posts} 使用）。
+     *
+     * <p><b>⭐ 与 {@link #getOrCreateIdentity} 的区别，以及为什么必须分开</b>：
+     * <ul>
+     *   <li>{@code getOrCreateIdentity(null, userId)} 是"**发布前预览**"语义 ——
+     *       它刻意<b>不落库</b>，因为用户反复点"换一个"不应产生垃圾身份记录</li>
+     *   <li>本方法是"**真的要发帖了**"语义 —— 身份必须真实存在，
+     *       因为 {@code post.anonymous_identity_id} 要指向它</li>
+     * </ul>
+     *
+     * <p><b>⚠️ 但昵称生成规则不重复实现</b>：本方法内部仍复用同一套词表与三条硬规则
+     * （贴内稳定 / 跨贴重随机 / 贴内不撞名）——
+     * 《项目结构文档.md》第四章第 4 条要求这三条规则**只允许有一处实现**。
+     *
+     * <p><b>⚠️ 返回的身份 {@code postId} 为 {@code null}</b>：
+     * 调用方（PostService）在插入帖子之后必须**回填 post_id**，
+     * 否则该帖在"我的树洞"里查不到（那里按 {@code post_id IS NOT NULL} 过滤身份）。
+     *
+     * @param userId 当前登录用户
+     * @return 已落库的身份（{@code postId} 待调用方回填）
+     */
+    IdentityView createIdentityForNewPost(Long userId);
+
+    /**
+     * 反查"某个帖子属于哪个用户"—— <b>本项目唯一允许的匿名身份反查入口</b>。
+     *
+     * <p><b>⭐⭐ 为什么这个反查必须收口在这里</b>：
+     * 匿名隔离的核心是"内容表不存 user_id"，要判断归属就必须走
+     * {@code post.anonymous_identity_id → anonymous_identity.user_id} 这条链路。
+     * 若允许各 Service 自己写这个 JOIN：
+     * <ul>
+     *   <li><b>反查逻辑会散落在多个模块</b>，隔离设计的审查面成倍扩大</li>
+     *   <li>更难发现"有人顺手把 {@code user_id} 也 select 出来放进 DTO"这类泄露</li>
+     * </ul>
+     * 收口成这一个方法后，<b>"谁能反查身份"变成一处可审计的代码</b>。
+     *
+     * <p><b>⚠️ 返回 {@code null} 的三种情况必须由调用方区分</b>：
+     * <ol>
+     *   <li>帖子不存在</li>
+     *   <li>帖子引用的身份不存在（数据不一致）</li>
+     *   <li>帖子从未绑定身份（理论上不会发生）</li>
+     * </ol>
+     * 因此调用方<b>不要用 {@code null} 直接回"无权限"</b>，
+     * 而应先确认帖子存在、再判归属 —— 否则帖子不存在时会误报 `10003`（无权限）
+     * 而不是 `20002`（内容状态非法），前端提示会让人困惑。
+     *
+     * <p><b>⚠️ 本方法只返回 ID，不返回手机号或昵称</b>：
+     * 它服务于"鉴权判断"，不是"身份展示"。要展示匿名昵称请用 {@code IdentityView}。
+     *
+     * @param postId 帖子 ID
+     * @return 该帖所属用户 ID；无法确定时返回 {@code null}
+     */
+    Long ownerIdOfPost(Long postId);
+
+    /**
+     * 反查某条**评论**的作者用户 ID。
+     *
+     * <p><b>⭐ 为什么需要它、且必须走这里</b>：
+     * 审核处置要给作者发通知，就必须知道"通知谁"；
+     * 而 {@code comment} 表里只有 {@code anonymous_identity_id}，没有 {@code user_id}
+     * （匿名隔离的设计要求）。因此必须经身份表反查。
+     *
+     * <p><b>⭐⭐ 这与 {@link #ownerIdOfPost} 是同一条纪律的延伸</b>：
+     * 「匿名身份 → 真实用户」的反查<b>只允许在两个受控入口里发生</b>，
+     * 其他任何地方都不该自己写"identity → user"的查询。
+     * 理由：<b>反查是匿名性的唯一出口</b>，出口越多越难守；
+     * 只有一处/两处受控入口时，代码评审只需要看这两个方法。
+     *
+     * <p><b>⚠️ 它只用于"处置流程"（发通知、执行封禁），
+     * 绝不用于"展示"</b> —— 审核员看到的内容里没有 userId，
+     * 这是 {@code AuditPostVO} 用结构保证的。
+     *
+     * <p><b>⚠️ 已知边界</b>：返回 {@code null} 表示无法确定（评论已逻辑删除、
+     * 身份记录缺失、数据不一致）。调用方应<b>照常完成处置</b>，
+     * 只是把通知标记为未发送（{@code notified=false}）——
+     * <b>不能因为"通知不到"就放弃处置</b>，那会让违规内容留在线上。
+     *
+     * @param commentId 评论 ID
+     * @return 评论所属用户 ID；无法确定时返回 {@code null}
+     */
+    Long ownerIdOfComment(Long commentId);
 }

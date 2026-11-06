@@ -430,7 +430,43 @@ CREATE TABLE IF NOT EXISTS `school` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='学校白名单表';
 
 -- ============================================================================
---  建表完成（14 张）
+-- 15. upload_record —— 图片上传记录表
+-- ============================================================================
+-- ⭐ 为什么需要这张表（本项目实现发帖时发现的真实缺口）：
+--    接口 3.2.1 只落磁盘并返回相对路径，**不写任何业务表**（设计如此，避免孤儿记录）。
+--    但发帖（3.4.1）的 `images` 字段是**字符串数组**（只有 url），
+--    而 post_image 表需要 thumb_url / size_bytes / mime_type / exif_stripped ——
+--    这些信息在请求里根本传不过来。
+--    同时 3.2.1 承诺"引用了未上传成功或不属于本人会话的图片路径 → 20005"，
+--    而没有这张表就**无法判断归属**。
+--
+--    本表把"上传"这件事本身留痕：谁传的、传的什么、有没有被帖子引用。
+--    它带来三个能力：
+--      ① 归属校验：发帖时校验 url 属于当前用户（否则可盗用他人的图）
+--      ② 元数据补全：thumb_url / size / mime 从本表取，不必改接口契约
+--      ③ 孤儿回收：referenced=0 且超过 24 小时的文件可安全清理
+--
+-- ⚠️ 与 post_image 的分工：本表记"上传过什么"，post_image 记"帖子用了哪几张"。
+--    一张图可能上传后从未使用（用户传了又删），那时只有本表有记录。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS `upload_record` (
+  `id`            BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id`       BIGINT UNSIGNED NOT NULL COMMENT '上传者ID（归属校验依据）',
+  `url`           VARCHAR(255) NOT NULL COMMENT '主图相对路径（发帖时回传的就是它）',
+  `thumb_url`     VARCHAR(255) DEFAULT NULL COMMENT '缩略图相对路径',
+  `size_bytes`    BIGINT UNSIGNED DEFAULT NULL COMMENT '处理后的文件大小',
+  `mime_type`     VARCHAR(64)  DEFAULT NULL COMMENT '服务端探测的真实 MIME',
+  `exif_stripped` TINYINT(1)   NOT NULL DEFAULT 1 COMMENT '是否已剥离 EXIF（本项目恒为 1，留痕便于审计）',
+  `referenced`    TINYINT(1)   NOT NULL DEFAULT 0 COMMENT '是否已被某个帖子引用（孤儿清理依据）',
+  `created_at`    DATETIME(3)  NOT NULL DEFAULT CURRENT_TIMESTAMP(3),
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_url` (`url`) COMMENT '同一路径只应有一条上传记录',
+  KEY `idx_user_created` (`user_id`, `created_at`) COMMENT '按上传者查（归属校验走这里）',
+  KEY `idx_orphan` (`referenced`, `created_at`) COMMENT '孤儿清理扫描'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图片上传记录表';
+
+-- ============================================================================
+--  建表完成（15 张）
 -- ============================================================================
 --  1. user                用户账号
 --  2. anonymous_identity  ⭐ 匿名身份（核心隔离表）
@@ -446,6 +482,7 @@ CREATE TABLE IF NOT EXISTS `school` (
 -- 12. notification        站内通知
 -- 13. operation_log       操作审计日志
 -- 14. school              ⭐ 学校白名单（内容围墙配置源）
+-- 15. upload_record       ⭐ 图片上传记录（归属校验 + 元数据补全 + 孤儿回收）
 --
 -- 下一步：执行 seed.sql 插入种子数据（管理员账号 / 敏感词库 / 演示帖子 / 演示学校）
 -- ============================================================================

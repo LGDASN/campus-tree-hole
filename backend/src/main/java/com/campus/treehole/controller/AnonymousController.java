@@ -48,6 +48,7 @@ public class AnonymousController {
 
     private final AuthService authService;
     private final CacheUtil cacheUtil;
+    private final com.campus.treehole.config.SystemParams systemParams;
 
     /** "换一个"的频率上限：20 次/分钟（《接口文档.md》3.3.2） */
     private static final int REGENERATE_LIMIT_PER_MINUTE = 20;
@@ -137,7 +138,7 @@ public class AnonymousController {
             // Redis 不可用：降级放行（《开发流程文档.md》降级铁律）。
             // 换昵称不涉及安全边界，宁可暂时不限制，也不要让功能不可用。
             log.warn("[降级] 换昵称限流不可用（Redis 异常），本次放行");
-        } else if (used > REGENERATE_LIMIT_PER_MINUTE) {
+        } else if (used > systemParams.getRegenerateLimit().getPerHour()) {
             log.warn("换昵称超限：userId={}, 本分钟第 {} 次", userId, used);
             throw new BizException(ErrorCode.RATE_LIMITED, "换昵称太频繁了，请稍后再试");
         }

@@ -61,6 +61,36 @@ public class CursorResult<T> {
         return new CursorResult<>(pageList, nextCursor, hasMore);
     }
 
+    /**
+     * 由**已经组装好的当前页**构造结果 —— 用于"必须先把原始行组装成 DTO 才能分页"的场景。
+     *
+     * <p><b>⭐⭐ 为什么需要这个重载（而不是都走 {@link #of}）</b>
+     *
+     * <p>{@link #of} 的契约是"传入<b>未截断</b>的完整列表，由它切片"。
+     * 但有些接口的组装过程是"<b>先截断再到 DTO</b>"：
+     * 例如评论列表要先确定这一页有哪些一级评论，
+     * 才去批量查它们的回复 / 点赞 / 身份（否则会为整个帖子的所有评论做这些查询）。
+     *
+     * <p>这时若仍把<b>已截断</b>的列表交给 {@link #of}，
+     * {@code fullList.size() > size} 永远为 false ——
+     * 表现为 <b>{@code hasMore} 恒为 false、{@code nextCursor} 恒为 null，前端永远翻不到第二页</b>。
+     *
+     * <p><b>⚠️ 本项目已两次踩到这一族问题</b>（3.1.6 与 3.5.2）：
+     * 前者是"先 SQL LIMIT 再 subList"的双重截断，后者是"截断后再判断"。
+     * <b>根因都是"截断"与"判断 hasMore"用了同一个数据源。</b>
+     * 这个方法把两者分开：<b>调用方负责判断 hasMore，本方法只负责承载结果。</b>
+     *
+     * @param pageList   当前页数据（**已截断**，调用方负责）
+     * @param hasMore    是否还有下一页（**调用方按未截断的原始行数判断**）
+     * @param nextCursor 下一页游标；{@code hasMore = false} 时应传 {@code null}
+     */
+    public static <T> CursorResult<T> ofPage(List<T> pageList, boolean hasMore, Long nextCursor) {
+        List<T> list = pageList == null ? List.of() : pageList;
+        // ⚠️ 没有下一页时强制清空游标 —— 避免调用方传了一个"看起来能用"的游标，
+        //    让前端误以为可以继续翻页（那会请求到一个空页）
+        return new CursorResult<>(list, hasMore ? nextCursor : null, hasMore);
+    }
+
     /** 空结果（无需查询时直接返回） */
     public static <T> CursorResult<T> empty() {
         return new CursorResult<>(List.of(), null, false);

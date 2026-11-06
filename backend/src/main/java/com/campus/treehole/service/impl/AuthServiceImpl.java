@@ -11,12 +11,14 @@ import com.campus.treehole.dto.request.LoginRequest;
 import com.campus.treehole.dto.request.RegisterRequest;
 import com.campus.treehole.dto.response.LoginResponse;
 import com.campus.treehole.entity.AnonymousIdentity;
+import com.campus.treehole.entity.Comment;
 import com.campus.treehole.entity.Post;
 import com.campus.treehole.entity.User;
 import com.campus.treehole.enums.IdentityScope;
 import com.campus.treehole.enums.UserRole;
 import com.campus.treehole.enums.UserStatus;
 import com.campus.treehole.mapper.AnonymousIdentityMapper;
+import com.campus.treehole.mapper.CommentMapper;
 import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.mapper.UserMapper;
 import com.campus.treehole.security.JwtUtil;
@@ -68,6 +70,7 @@ public class AuthServiceImpl implements AuthService {
     /** ⭐ 匿名身份相关 —— 只在 {@link #getOrCreateIdentity} 里使用（三条硬规则的唯一实现处） */
     private final AnonymousIdentityMapper identityMapper;
     private final PostMapper postMapper;
+    private final CommentMapper commentMapper;
 
     /**
      * 注册 —— 对应 {@code POST /auth/register}（3.1.1）。
@@ -317,6 +320,96 @@ public class AuthServiceImpl implements AuthService {
 
     /** 贴内昵称冲突时的重试上限（《开发流程文档.md》规定 5 次） */
     private static final int NAME_RETRY = 5;
+
+    /**
+     * 为**新帖**创建并落库一个贴抛身份（供 {@code POST /posts} 使用）。
+     *
+     * <p><b>⭐ 实现要点</b>：直接复用 {@link #createIdentity} 的核心逻辑
+     * （词表 + 重试 + 后缀兜底），因此三条硬规则**仍然只有一处实现**。
+     *
+     * <p><b>⚠️ 与"预览"路径的关键差异</b>：{@code getOrCreateIdentity(null, userId)}
+     * 返回未落库的候选身份（避免反复预览产生垃圾记录）；
+     * 本方法**必须落库**，因为 {@code post.anonymous_identity_id} 要指向一个真实存在的行。
+     *
+     * <p><b>⚠️ 落库时 {@code post_id} 为 {@code null}</b>：此时帖子还没插入（拿不到 ID）。
+     * 调用方插入帖子后必须回填 post_id ——
+     * 否则该帖在"我的树洞"里查不到（那两个接口都按 {@code post_id IS NOT NULL} 过滤身份）。
+     *
+     * <p><b>⭐ 为什么不传一个"临时正数 postId"来占位</b>：
+     * {@code post_id} 是 {@code BIGINT UNSIGNED}，传负数会直接报错；
+     * 而传一个假的正数更糟 —— 那会让 {@code uk_post_user} 与 {@code uk_post_name}
+     * 在一个不存在的帖子下生效，造成难以理解的唯一键冲突。
+     * <b>用 NULL 是唯一语义正确且类型安全的选择。</b>
+     *
+     * <p><b>⚠️ {@code uk_post_name} 在 {@code post_id} 为 NULL 时不生效</b>：
+     * MySQL 的唯一索引不约束 NULL，因此并发发帖时同一用户可能拿到同名身份。
+     * <b>这可以接受</b>：身份只在同一个帖子内被一起展示，
+     * 跨帖同名不影响任何展示逻辑（反而符合"跨贴重随机"的独立性）。
+     */
+    @Override
+    public IdentityView createIdentityForNewPost(Long userId) {
+        return createIdentity(null, userId, IdentityScope.POST);
+    }
+
+    /**
+     * 反查"某个帖子属于哪个用户" —— 本项目唯一允许的匿名身份反查入口。
+     *
+     * <p><b>⭐⭐ 为什么必须收口在这里（而不是各 Service 自己 JOIN）</b>：
+     * 匿名隔离的核心是"内容表不存 {@code user_id}"，判断归属必须走
+     * {@code post.anonymous_identity_id → anonymous_identity.user_id}。
+     * 若让每个模块自己写这段 JOIN：
+     * <ul>
+     *   <li>反查逻辑散落各处，<b>隔离设计的审查面成倍扩大</b> ——
+     *       将来审计"哪些地方能反查出作者"时，得翻遍所有 Service</li>
+     *   <li>更难发现"有人顺手把 {@code user_id} 也带进了出参 DTO"这类泄露</li>
+     * </ul>
+     * 收口成一个方法后，<b>"谁能反查身份"就是一处可审计的代码</b>。
+     *
+     * <p><b>⭐ 两次查询而不是一次 JOIN</b>：本项目只允许在这个方法里反查，
+     * 且两次查询都是主键查询（命中索引、走缓存概率高）。
+     * 用 JOIN 虽然少一次往返，但会让"反查"这件事看起来像普通的表关联查询，
+     * <b>反而淡化了它是一次敏感操作的事实</b>。
+     */
+    @Override
+    public Long ownerIdOfPost(Long postId) {
+        if (postId == null) {
+            return null;
+        }
+        Post post = postMapper.selectById(postId);
+        if (post == null || post.getAnonymousIdentityId() == null) {
+            return null;
+        }
+        AnonymousIdentity identity = identityMapper.selectById(post.getAnonymousIdentityId());
+        return identity == null ? null : identity.getUserId();
+    }
+
+    /**
+     * 反查某条评论的作者用户 ID —— 「匿名身份 → 真实用户」的**第二个受控入口**。
+     *
+     * <p><b>⭐⭐ 为什么与 {@link #ownerIdOfPost} 一样坚持"两次主键查询"而不用 JOIN</b>：
+     * 用 JOIN 虽然少一次往返，但会让"反查"看起来像一次普通的表关联查询，
+     * <b>反而淡化了它是一次敏感操作的事实</b>。
+     * 反查是匿名性的<b>唯一出口</b>，出口越少、越显眼越好。
+     *
+     * <p><b>⚠️ 只服务处置流程</b>（审核处置要给作者发通知 / 执行封禁），
+     * 绝不用于展示 —— 审核出参里没有 {@code userId}，那由 {@code AuditPostVO} 结构保证。
+     *
+     * <p><b>⚠️ 返回 {@code null} 不是错误</b>：评论可能已被逻辑删除
+     * （{@code @TableLogic} 会让 {@code selectById} 查不到），
+     * 此时处置仍应继续，只是通知发不出去（{@code notified=false}）。
+     */
+    @Override
+    public Long ownerIdOfComment(Long commentId) {
+        if (commentId == null) {
+            return null;
+        }
+        Comment comment = commentMapper.selectById(commentId);
+        if (comment == null || comment.getAnonymousIdentityId() == null) {
+            return null;
+        }
+        AnonymousIdentity identity = identityMapper.selectById(comment.getAnonymousIdentityId());
+        return identity == null ? null : identity.getUserId();
+    }
 
     /**
      * ⭐⭐ 获取或创建匿名身份 —— 三条硬规则的唯一实现处（3.3.1 / 3.3.2）。

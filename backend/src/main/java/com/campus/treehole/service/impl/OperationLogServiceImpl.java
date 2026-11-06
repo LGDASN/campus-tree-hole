@@ -1,6 +1,13 @@
 package com.campus.treehole.service.impl;
 
 import com.campus.treehole.entity.OperationLog;
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.campus.treehole.common.exception.BizException;
+import com.campus.treehole.common.exception.ErrorCode;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.List;
 import com.campus.treehole.mapper.OperationLogMapper;
 import com.campus.treehole.service.OperationLogService;
 import lombok.RequiredArgsConstructor;
@@ -52,5 +59,96 @@ public class OperationLogServiceImpl implements OperationLogService {
             log.error("⭐ 操作日志写入失败（不影响业务操作）：action={}, target={}#{}, 原因={}",
                     entry.getAction(), entry.getTargetType(), entry.getTargetId(), e.getMessage(), e);
         }
+    }
+    // ==================================================================================
+    //  3.11.3 操作日志查询（只读）
+    // ==================================================================================
+
+    private static final int DEFAULT_SIZE = 20;
+    private static final int MAX_SIZE = 100;
+
+    @Override
+    public com.campus.treehole.common.result.PageResult<com.campus.treehole.dto.response.OperationLogResponse> listLogs(
+            Long operatorId, String action, String targetType, Long targetId,
+            LocalDateTime startTime, LocalDateTime endTime, Integer page, Integer size) {
+
+        int pageNo = normalizePage(page);
+        int pageSize = normalizeSize(size);
+
+        // ⭐ 时间区间颠倒要报错而不是返回空列表：
+        //    管理员传反了却看到"没有记录"，会以为"这段时间没人动过"，而不是"我参数传错了"
+        if (startTime != null && endTime != null && startTime.isAfter(endTime)) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "startTime 不能晚于 endTime");
+        }
+
+        LambdaQueryWrapper<OperationLog> wrapper = new LambdaQueryWrapper<>();
+        if (operatorId != null) {
+            wrapper.eq(OperationLog::getOperatorId, operatorId);
+        }
+        if (action != null && !action.isBlank()) {
+            wrapper.eq(OperationLog::getAction, action.trim());
+        }
+        if (targetType != null && !targetType.isBlank()) {
+            wrapper.eq(OperationLog::getTargetType, targetType.trim());
+        }
+        if (targetId != null) {
+            // ⭐ 按目标反查："这条帖子被谁动过" —— 审计的核心场景，走 idx_target
+            wrapper.eq(OperationLog::getTargetId, targetId);
+        }
+        if (startTime != null) {
+            wrapper.ge(OperationLog::getCreatedAt, startTime);
+        }
+        if (endTime != null) {
+            wrapper.le(OperationLog::getCreatedAt, endTime);
+        }
+        // 最新的在最前（审计习惯：先看最近发生了什么）
+        wrapper.orderByDesc(OperationLog::getId);
+
+        Page<OperationLog> p = operationLogMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
+
+        List<com.campus.treehole.dto.response.OperationLogResponse> items =
+                new ArrayList<>(p.getRecords().size());
+        for (OperationLog log : p.getRecords()) {
+            com.campus.treehole.dto.response.OperationLogResponse item =
+                    new com.campus.treehole.dto.response.OperationLogResponse();
+            item.setLogId(log.getId());
+            item.setOperatorId(log.getOperatorId());
+            item.setOperatorRole(log.getOperatorRole());
+            item.setAction(log.getAction());
+            item.setTargetType(log.getTargetType());
+            item.setTargetId(log.getTargetId());
+            item.setReason(log.getReason());
+            // ⭐⭐ 快照**原样透传**：写入侧已约定只输出变更字段（不含内容全文）。
+            //     这里绝不"顺便补全原文方便排查" —— 那会让 TTL 销毁失去意义。
+            item.setBeforeSnapshot(log.getBeforeSnapshot());
+            item.setAfterSnapshot(log.getAfterSnapshot());
+            item.setCreatedAt(log.getCreatedAt());
+            items.add(item);
+        }
+        return com.campus.treehole.common.result.PageResult.of(
+                items, p.getTotal(), pageNo, pageSize);
+    }
+
+    private int normalizePage(Integer page) {
+        if (page == null) {
+            return 1;
+        }
+        if (page < 1) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "page 必须从 1 开始");
+        }
+        return page;
+    }
+
+    private int normalizeSize(Integer size) {
+        if (size == null) {
+            return DEFAULT_SIZE;
+        }
+        if (size < 1) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "size 必须为正整数");
+        }
+        if (size > MAX_SIZE) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "size 最大为 " + MAX_SIZE);
+        }
+        return size;
     }
 }

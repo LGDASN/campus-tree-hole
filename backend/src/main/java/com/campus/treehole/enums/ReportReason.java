@@ -19,10 +19,10 @@ import lombok.Getter;
 public enum ReportReason {
 
     /** 辱骂攻击 */
-    ABUSE("abuse", "辱骂攻击", AuditPriority.HIGH),
+    ABUSE("abuse", "人身攻击/辱骂", AuditPriority.HIGH),
 
     /** 校园霸凌 —— ⭐高危，需最快响应 */
-    BULLYING("bullying", "校园霸凌", AuditPriority.URGENT),
+    BULLYING("bullying", "网络霸凌/骚扰", AuditPriority.URGENT),
 
     /** 色情低俗 */
     PORN("porn", "色情低俗", AuditPriority.HIGH),
@@ -31,16 +31,16 @@ public enum ReportReason {
     AD("ad", "广告营销", AuditPriority.MEDIUM),
 
     /** 谣言不实 */
-    RUMOR("rumor", "谣言不实", AuditPriority.HIGH),
+    RUMOR("rumor", "虚假信息/谣言", AuditPriority.HIGH),
 
     /** 涉及政治 —— ⭐高危，合规红线 */
-    POLITICS("politics", "涉及政治", AuditPriority.URGENT),
+    POLITICS("politics", "涉政违法", AuditPriority.URGENT),
 
     /** 泄露隐私 —— ⭐高危，且不可逆（信息一旦扩散无法收回） */
-    PRIVACY("privacy", "泄露隐私", AuditPriority.URGENT),
+    PRIVACY("privacy", "泄露他人隐私", AuditPriority.URGENT),
 
     /** 自伤倾向 —— ⭐高危，触发危机干预流程 */
-    SELF_HARM("self_harm", "自伤倾向", AuditPriority.URGENT),
+    SELF_HARM("self_harm", "自伤/自杀倾向", AuditPriority.URGENT),
 
     /** 其他 */
     OTHER("other", "其他", AuditPriority.MEDIUM);

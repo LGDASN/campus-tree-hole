@@ -23,6 +23,10 @@ import com.campus.treehole.mapper.PostImageMapper;
 import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.mapper.UserMapper;
 import com.campus.treehole.security.UserContext;
+import com.campus.treehole.dto.response.MyCommentItemResponse;
+import com.campus.treehole.dto.response.FeedItemResponse;
+import java.util.HashMap;
+import java.util.ArrayList;
 import com.campus.treehole.service.UserService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -461,5 +465,232 @@ public class UserServiceImpl implements UserService {
      */
     private Integer toFlag(Boolean value) {
         return Boolean.TRUE.equals(value) ? 1 : 0;
+    }
+    // ==================================================================================
+    //  3.1.7 我的评论
+    // ==================================================================================
+
+    @Override
+    public CursorResult<MyCommentItemResponse> getMyComments(Long cursor, Integer size) {
+        Long userId = UserContext.requireUserId();
+        int pageSize = normalizeSize(size);
+
+        // ---- 1. 我的全部身份（评论用的身份没有 post_id，所以这里**不能**加 post_id 条件）----
+        // ⚠️ 这是与 3.1.6 的唯一区别：我的树洞查的是"帖子身份"（post_id IS NOT NULL），
+        //    而评论身份在 `anonymous_identity` 里同样有行，但 post_id 为 NULL。
+        //    若照抄 3.1.6 的条件，**结果是永远空列表**，而且不会报错。
+        List<Long> identityIds = identityMapper.selectList(
+                        new LambdaQueryWrapper<AnonymousIdentity>()
+                                .select(AnonymousIdentity::getId)
+                                .eq(AnonymousIdentity::getUserId, userId))
+                .stream()
+                .map(AnonymousIdentity::getId)
+                .toList();
+        if (identityIds.isEmpty()) {
+            return CursorResult.empty();
+        }
+
+        // ---- 2. 按身份查评论（游标 = comment.id，倒序）----
+        LambdaQueryWrapper<Comment> wrapper = new LambdaQueryWrapper<Comment>()
+                .in(Comment::getAnonymousIdentityId, identityIds)
+                .orderByDesc(Comment::getId);
+        if (cursor != null) {
+            wrapper.lt(Comment::getId, cursor);
+        }
+        wrapper.last("LIMIT " + (pageSize + 1));
+
+        List<Comment> comments = commentMapper.selectList(wrapper);
+        if (comments.isEmpty()) {
+            return CursorResult.empty();
+        }
+
+        // ---- 3. 批量取昵称 + 所属帖子摘要（避免 N+1）----
+        List<Comment> scope = comments.subList(0, Math.min(comments.size(), pageSize));
+        Map<Long, String> nameByIdentity = loadIdentityNames(scope);
+        Map<Long, Post> postById = loadPostsForComments(scope);
+
+        List<MyCommentItemResponse> items = new ArrayList<>(comments.size());
+        for (Comment c : comments) {
+            MyCommentItemResponse item = new MyCommentItemResponse();
+            item.setCommentId(c.getId());
+            item.setContent(c.getContent());
+            item.setDisplayName(nameByIdentity.get(c.getAnonymousIdentityId()));
+            item.setParentId(c.getParentId());
+            item.setStatus(c.getStatus());
+            item.setCreatedAt(c.getCreatedAt());
+            Post post = postById.get(c.getPostId());
+            if (post == null) {
+                // ⭐⭐ 帖子已被删除（@TableLogic 过滤掉）→ post 为 null，
+                //    **不伪造空对象**：前端要能区分「帖子还在但内容为空」与「帖子没了」
+                item.setPost(null);
+            } else {
+                MyCommentItemResponse.PostBrief brief = new MyCommentItemResponse.PostBrief();
+                brief.setPostId(post.getId());
+                brief.setContentSnippet(snippet(post.getContent(), 30));
+                // ⭐ 状态一定要给：destroyed / blocked 的帖子，前端应把评论置灰且不可跳转
+                brief.setStatus(post.getStatus());
+                item.setPost(brief);
+            }
+            items.add(item);
+        }
+        return CursorResult.of(items, pageSize, MyCommentItemResponse::getCommentId);
+    }
+
+    // ==================================================================================
+    //  3.1.8 我的收藏
+    // ==================================================================================
+
+    @Override
+    public CursorResult<FeedItemResponse> getMyFavorites(Long cursor, Integer size) {
+        Long userId = UserContext.requireUserId();
+        int pageSize = normalizeSize(size);
+
+        // ---- 1. 先查收藏记录（⭐⭐ 游标是 like_record.id，按收藏时间倒序）----
+        LambdaQueryWrapper<LikeRecord> favWrapper = new LambdaQueryWrapper<LikeRecord>()
+                .eq(LikeRecord::getUserId, userId)
+                .eq(LikeRecord::getTargetType, "post")
+                .eq(LikeRecord::getType, "favorite")
+                .orderByDesc(LikeRecord::getId);
+        if (cursor != null) {
+            // ⚠️ 用收藏记录的 id 作游标：若用 post.id，"收藏时间顺序"与"游标顺序"不一致，
+            //    翻页会**重复或漏项** —— 而这种 bug 只在翻页时出现，极难发现
+            favWrapper.lt(LikeRecord::getId, cursor);
+        }
+        // ⭐ 多取一些：因为后面要过滤掉不可见的帖子，一次只取 size+1 条，
+        //    可能过滤完不够一页 → 会出现"明明有更多却返回空页"。
+        //    这里取 4 倍冗余（上限 200），足够覆盖常见的"删了但没清收藏"的情况。
+        int rawLimit = Math.min((pageSize + 1) * 4, 200);
+        favWrapper.last("LIMIT " + rawLimit);
+
+        List<LikeRecord> favs = likeRecordMapper.selectList(favWrapper);
+        if (favs.isEmpty()) {
+            return CursorResult.empty();
+        }
+
+        // ---- 2. 批量取帖子（MP 会自动过滤 deleted_at）----
+        List<Long> postIds = favs.stream().map(LikeRecord::getTargetId).distinct().toList();
+        Map<Long, Post> postById = postMapper.selectBatchIds(postIds).stream()
+                .collect(Collectors.toMap(Post::getId, p -> p));
+
+        // ---- 3. ⭐⭐ 过滤掉不可见的帖子（销毁 / 屏蔽）----
+        //    直接返回会让用户点进去看到空白页
+        List<LikeRecord> visible = favs.stream()
+                .filter(f -> {
+                    Post p = postById.get(f.getTargetId());
+                    return p != null && isVisibleInFavorites(p);
+                })
+                .toList();
+        if (visible.isEmpty()) {
+            return CursorResult.empty();
+        }
+
+        // ---- 4. 批量取昵称 + 图片（与首页卡片结构一致）----
+        List<Post> posts = visible.stream().map(f -> postById.get(f.getTargetId())).toList();
+        List<Post> scope = posts.subList(0, Math.min(posts.size(), pageSize));
+        Map<Long, String> nameByIdentity = loadDisplayNames(scope);
+        Map<Long, Integer> imageCountByPost = loadImageCounts(scope);
+        Map<Long, List<String>> imagesByPost = loadImages(scope);
+
+        List<FeedItemResponse> items = new ArrayList<>(visible.size());
+        for (LikeRecord f : visible) {
+            Post p = postById.get(f.getTargetId());
+            FeedItemResponse item = new FeedItemResponse();
+            item.setPostId(p.getId());
+            item.setDisplayName(nameByIdentity.get(p.getAnonymousIdentityId()));
+            item.setContent(p.getContent());
+            item.setImages(imagesByPost.getOrDefault(p.getId(), List.of()));
+            item.setEmotionTag(p.getEmotionTag());
+            item.setLikeCount(p.getLikeCount());
+            item.setCommentCount(p.getCommentCount());
+            item.setFavoriteCount(p.getFavoriteCount());
+            // ⭐ 能出现在这个列表里就说明已收藏；liked 是否也为 true 取决于是否点过赞
+            item.setFavorited(true);
+            item.setLiked(hasLiked(p.getId(), userId));
+            item.setDestroyAt(p.getDestroyAt());
+            item.setCreatedAt(p.getCreatedAt());
+            items.add(item);
+        }
+        // ⭐ 游标取**收藏记录**的 id（不是帖子 id）
+        Map<Long, Long> favRecordIdByPost = visible.stream()
+                .collect(Collectors.toMap(LikeRecord::getTargetId, LikeRecord::getId, (a, b) -> a));
+        return CursorResult.of(items, pageSize,
+                item -> favRecordIdByPost.get(item.getPostId()));
+    }
+
+    // ==================================================================================
+    //  新增的批量辅助
+    // ==================================================================================
+
+    /** 批量取评论所属身份昵称（只查 id + displayName，**不查 user_id**） */
+    private Map<Long, String> loadIdentityNames(List<Comment> comments) {
+        List<Long> ids = comments.stream().map(Comment::getAnonymousIdentityId).distinct().toList();
+        Map<Long, String> map = new HashMap<>();
+        if (ids.isEmpty()) {
+            return map;
+        }
+        identityMapper.selectList(new LambdaQueryWrapper<AnonymousIdentity>()
+                        .select(AnonymousIdentity::getId, AnonymousIdentity::getDisplayName)
+                        .in(AnonymousIdentity::getId, ids))
+                .forEach(i -> map.put(i.getId(), i.getDisplayName()));
+        return map;
+    }
+
+    /** 批量取评论所属帖子 */
+    private Map<Long, Post> loadPostsForComments(List<Comment> comments) {
+        List<Long> postIds = comments.stream().map(Comment::getPostId).distinct().toList();
+        if (postIds.isEmpty()) {
+            return new HashMap<>();
+        }
+        return postMapper.selectBatchIds(postIds).stream()
+                .collect(Collectors.toMap(Post::getId, p -> p));
+    }
+
+    /** 批量取帖子图片（收藏列表要复用首页卡片，含图） */
+    private Map<Long, List<String>> loadImages(List<Post> posts) {
+        List<Long> postIds = posts.stream().map(Post::getId).toList();
+        Map<Long, List<String>> map = new HashMap<>();
+        if (postIds.isEmpty()) {
+            return map;
+        }
+        postImageMapper.selectList(new LambdaQueryWrapper<PostImage>()
+                        .in(PostImage::getPostId, postIds)
+                        .orderByAsc(PostImage::getSortOrder))
+                .forEach(img -> map.computeIfAbsent(img.getPostId(), k -> new ArrayList<>())
+                        .add(img.getUrl()));
+        return map;
+    }
+
+    /** 我是否赞过这条帖子（收藏列表里有可能是"收藏了但没点赞"） */
+    private boolean hasLiked(Long postId, Long userId) {
+        Long c = likeRecordMapper.selectCount(new LambdaQueryWrapper<LikeRecord>()
+                .eq(LikeRecord::getUserId, userId)
+                .eq(LikeRecord::getTargetType, "post")
+                .eq(LikeRecord::getTargetId, postId)
+                .eq(LikeRecord::getType, "like"));
+        return c != null && c > 0;
+    }
+
+    /**
+     * 收藏列表里这条帖子是否应显示。
+     *
+     * <p><b>⭐⭐ 只显示 {@code published}</b>：
+     * <ul>
+     *   <li>{@code destroyed}（TTL 到期）—— 内容已不可访问</li>
+     *   <li>{@code blocked}（审核屏蔽）—— 不该再传播</li>
+     *   <li>{@code pending}（待审）—— 别人的帖子，还没通过审核</li>
+     * </ul>
+     * 文档建议"实现为过滤掉，前端无需特殊处理"。
+     */
+    private boolean isVisibleInFavorites(Post post) {
+        return "published".equals(post.getStatus());
+    }
+
+    /** 截断正文为摘要（避免把整篇内容塞进列表） */
+    private String snippet(String content, int max) {
+        if (content == null) {
+            return "";
+        }
+        String s = content.replaceAll("\\s+", " ").trim();
+        return s.length() <= max ? s : s.substring(0, max) + "…";
     }
 }

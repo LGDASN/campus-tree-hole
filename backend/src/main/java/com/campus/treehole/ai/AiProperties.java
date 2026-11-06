@@ -103,6 +103,18 @@ public class AiProperties {
     /** 每日生成回复上限（防刷额度） */
     private int replyDailyLimit = 200;
 
+    /**
+     * 兜底模板（AI 失败时的预置文案，FR-AI-004）。
+     *
+     * <p><b>⭐ 为空表示"使用内置的按情绪分类模板"</b>（见 {@code AiReplyTemplates}）——
+     * 这样默认状态就有文案可用，运营不配置也不会出现空白页。
+     *
+     * <p>⚠️ 由管理端 {@code PUT /ai/config} 修改，<b>存内存</b>：
+     * 改后立即生效，重启回到 {@code application.yml} / 内置值。
+     * 持久化需要新增配置表（本次未做，已如实记录在接口文档）。
+     */
+    private java.util.List<String> fallbackTemplates = new java.util.ArrayList<>();
+
     /** 是否已配置 API Key（测试与业务层判断"是否真的去调 AI"的依据） */
     public boolean hasApiKey() {
         return apiKey != null && !apiKey.isBlank();
