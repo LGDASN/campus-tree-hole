@@ -192,4 +192,63 @@ public interface PostMapper extends BaseMapper<Post> {
             + "AND destroyed_at IS NULL AND status NOT IN ('pending','blocked') "
             + "AND deleted_at IS NULL")
     int destroyIfExpired(@Param("id") Long id, @Param("now") LocalDateTime now);
+    // ==================================================================================
+    //  管理端统计（3.11.1 用户列表）—— 批量，避免 N+1
+    // ==================================================================================
+
+    /**
+     * 批量统计一批用户的**发帖数**。
+     *
+     * <p><b>⭐⭐ 为什么要 JOIN {@code anonymous_identity}</b>：
+     * {@code post} 表<b>没有 userId</b>（匿名隔离的设计要求）——
+     * 用户与其帖子的唯一联系是
+     * {@code post.anonymous_identity_id → anonymous_identity.user_id}。
+     * <b>这是匿名模型带来的必然代价：任何"按用户统计"都要走这一跳。</b>
+     *
+     * <p><b>⚠️ 必须显式写 {@code p.deleted_at IS NULL}</b>：
+     * 手写 SQL <b>不会</b>被 {@code @TableLogic} 自动追加条件 ——
+     * 漏了它会把用户已删除的帖子也算进发帖数。
+     *
+     * <p><b>⚠️ 这里 JOIN 的是 {@code anonymous_identity} 而<b>不是</b> {@code user}</b>：
+     * 统计只需要 {@code user_id} 这个数字，不需要用户资料。
+     *
+     * @param userIds 用户 ID 列表（调用方保证非空）
+     * @return 每行 {@code {ownerId, cnt}}；没有帖子的用户不会出现在结果里
+     */
+    @Select("<script>"
+            + "SELECT ai.user_id AS ownerId, COUNT(*) AS cnt "
+            + "FROM post p "
+            + "JOIN anonymous_identity ai ON ai.id = p.anonymous_identity_id "
+            + "WHERE p.deleted_at IS NULL AND ai.user_id IN "
+            + "<foreach collection='userIds' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "GROUP BY ai.user_id"
+            + "</script>")
+    List<Map<String, Object>> countByOwnerIds(@Param("userIds") List<Long> userIds);
+
+    /**
+     * 批量统计一批用户的**累计违规次数**（被处置过的审核任务数）。
+     *
+     * <p><b>⭐ 口径与审核端 {@code previousViolations} 完全一致</b>：
+     * 只统计 {@code status='done'} 且结果为 {@code limit/block/ban} 的任务 ——
+     * <b>{@code pass} 不计入</b>（否则被误判后平反的内容也会算成前科，
+     * 管理员据此加重处置就冤枉人了）。
+     *
+     * <p><b>⚠️ ON 条件里的 {@code t.target_type = 'post'} 不能漏</b>：
+     * 评论任务的 {@code target_id} 是<b>评论 ID</b>，拿它去 JOIN {@code post.id}
+     * 会关联到完全无关的帖子，<b>统计出离谱的数字且不报错</b>。
+     *
+     * @param userIds 用户 ID 列表（调用方保证非空）
+     * @return 每行 {@code {ownerId, cnt}}
+     */
+    @Select("<script>"
+            + "SELECT ai.user_id AS ownerId, COUNT(*) AS cnt "
+            + "FROM audit_task t "
+            + "JOIN post p ON p.id = t.target_id AND t.target_type = 'post' "
+            + "JOIN anonymous_identity ai ON ai.id = p.anonymous_identity_id "
+            + "WHERE t.status = 'done' AND t.result IN ('limit','block','ban') "
+            + "AND p.deleted_at IS NULL AND ai.user_id IN "
+            + "<foreach collection='userIds' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
+            + "GROUP BY ai.user_id"
+            + "</script>")
+    List<Map<String, Object>> countViolationsByOwnerIds(@Param("userIds") List<Long> userIds);
 }
