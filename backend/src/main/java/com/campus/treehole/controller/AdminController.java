@@ -12,6 +12,8 @@ import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import com.campus.treehole.dto.response.OperationLogResponse;
+import com.campus.treehole.service.OperationLogService;
 import com.campus.treehole.service.AdminService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -38,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class AdminController {
 
     private final AdminService adminService;
+    private final OperationLogService operationLogService;
 
     /**
      * 用户列表 —— {@code GET /admin/users}（3.11.1）。
@@ -125,5 +128,55 @@ public class AdminController {
             @Valid @RequestBody AdminUserStatusRequest request) {
         Long operatorId = UserContext.requireUserId();
         return Result.success(adminService.updateUserStatus(operatorId, id, request));
+    }
+    /**
+     * 操作日志 —— {@code GET /admin/operation-logs}（3.11.3）。
+     *
+     * <p><b>⚠️ 本接口<b>只读</b>，本项目<b>不提供</b>删除日志的接口</b>：
+     * 审计日志的价值就在不可篡改 —— <b>滥用者第一步就是删掉自己的记录</b>。
+     */
+    @Operation(summary = "操作日志",
+            description = """
+                    分页查询管理端操作日志，支持按操作人、操作类型、目标对象、时间范围筛选。
+
+                    **⭐⭐⭐ 本接口只读，没有「删除日志」接口**（NFR-S-010）：
+                    审计日志的价值就在于**不可篡改**。如果管理端能删日志，
+                    日志就失去了全部意义 —— **滥用者第一步就是删掉自己的记录**。
+                    数据库层也不提供删除入口。
+
+                    **⭐⭐ 支持按 `targetId` 反查**：回答「这条帖子被谁动过、按什么理由」
+                    是审计的核心场景（走 `idx_target` 索引）。
+
+                    **⭐⭐ 快照里只有结构化字段，没有内容原文**：
+                    `beforeSnapshot` / `afterSnapshot` 记录的是**变更了哪些字段**
+                    （如 `{"status":"published"}`），**不把整篇内容抄进日志**。
+                    理由：`operation_log` 是长期保留的表，若存了正文全文，
+                    **内容「删了还在」**——用户以为过期消失了，管理员却随时能读到原文，
+                    **这与 TTL 销毁机制直接冲突**。
+
+                    **⭐ 时间区间颠倒会报错**（`10001`）：静默返回空列表会让管理员
+                    以为「这段时间没人动过」，而不是「我参数传错了」。
+
+                    **错误码**：`10001`（`page` < 1、`size` 超 100、时间区间颠倒）·
+                    `10003`（非管理员）。
+                    """)
+    @GetMapping("/admin/operation-logs")
+    public Result<PageResult<OperationLogResponse>> listOperationLogs(
+            @RequestParam(required = false) Long operatorId,
+            @RequestParam(required = false) String action,
+            @RequestParam(required = false) String targetType,
+            @RequestParam(required = false) Long targetId,
+            @RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(
+                    iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
+            java.time.LocalDateTime startTime,
+            @RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(
+                    iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
+            java.time.LocalDateTime endTime,
+            @RequestParam(required = false) Integer page,
+            @RequestParam(required = false) Integer size) {
+        return Result.success(operationLogService.listLogs(
+                operatorId, action, targetType, targetId, startTime, endTime, page, size));
     }
 }

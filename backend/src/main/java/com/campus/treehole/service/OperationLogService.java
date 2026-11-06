@@ -31,4 +31,34 @@ public interface OperationLogService {
      * @param entry 日志内容（operatorId / action / reason 必须已填）
      */
     void record(OperationLog entry);
+    // ==================================================================================
+    //  查询（3.11.3）
+    // ==================================================================================
+
+    /**
+     * 操作日志列表 —— {@code GET /admin/operation-logs}（3.11.3）。
+     *
+     * <p><b>⭐⭐⭐ 只读，本项目<b>不提供</b>删除日志的接口</b>：
+     * 审计日志的价值就在不可篡改 —— 如果管理端能删日志，
+     * <b>滥用者第一步就是删掉自己的记录</b>，日志就失去了全部意义。
+     *
+     * <p><b>⭐⭐ 支持按 {@code targetId} 反查</b>：回答"这条帖子被谁动过、按什么理由"
+     * 是审计的核心场景，靠 {@code idx_target} 索引。
+     *
+     * @param operatorId 操作人（可空）
+     * @param action     操作类型（可空）
+     * @param targetType 目标类型（可空）
+     * @param targetId   目标 ID（可空）
+     * @param startTime  起始时间（可空，含）
+     * @param endTime    结束时间（可空，含）
+     * @param page       页码（从 1 起）
+     * @param size       每页条数（默认 20、最大 100）
+     * @return 普通分页结果
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10001} 参数非法（含时间区间颠倒）
+     */
+    com.campus.treehole.common.result.PageResult<com.campus.treehole.dto.response.OperationLogResponse> listLogs(
+            Long operatorId, String action, String targetType, Long targetId,
+            java.time.LocalDateTime startTime, java.time.LocalDateTime endTime,
+            Integer page, Integer size);
 }
