@@ -303,4 +303,65 @@ public class NotificationServiceImpl implements NotificationService {
                 .eq(LikeRecord::getType, type));
         return c == null ? 0L : c;
     }
+    // ==================================================================================
+    //  3.7.3 标记单条已读
+    // ==================================================================================
+
+    @Override
+    public void markRead(Long notificationId, Long userId) {
+        if (userId == null) {
+            throw new BizException(ErrorCode.UNAUTHORIZED);
+        }
+        Notification n = notificationMapper.selectById(notificationId);
+        if (n == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "通知不存在");
+        }
+        // ⭐⭐ 归属校验（横向越权防护，T-ANON-022）
+        //    ⚠️ 这里必须**先判存在、再判归属**：顺序反了会把"通知不存在"误报成"无权限"，
+        //       用户看到「你没有权限」会以为是自己账号的问题。
+        if (!userId.equals(n.getUserId())) {
+            log.warn("⭐ 试图标记他人通知为已读：notificationId={}, 操作人={}, 实际归属={}",
+                    notificationId, userId, n.getUserId());
+            throw new BizException(ErrorCode.FORBIDDEN, "无权操作该通知");
+        }
+
+        // ⭐ 幂等：已读的再标一次仍成功（不报错、也不刷新 read_at）
+        if (Boolean.TRUE.equals(n.getIsRead())) {
+            return;
+        }
+        notificationMapper.update(null, new LambdaUpdateWrapper<Notification>()
+                .eq(Notification::getId, notificationId)
+                .eq(Notification::getIsRead, false)   // ⭐ 只有未读才写，避免覆盖首次已读时间
+                .set(Notification::getIsRead, true)
+                .set(Notification::getReadAt, java.time.LocalDateTime.now()));
+    }
+
+    // ==================================================================================
+    //  3.7.4 全部标记已读
+    // ==================================================================================
+
+    /**
+     * 全部标记已读。
+     *
+     * <p><b>⭐⭐ 一条 UPDATE 完成</b>（文档明确要求）：一次 SQL 处理所有未读，
+     * <b>不循环单条</b>。一个攒了 200 条未读的用户点一次"全部已读"，
+     * 循环写法就是 200 次数据库往返 —— 而它明明可以是一次。
+     *
+     * <p><b>⭐ 只用 {@code user_id + is_read=0} 两个条件</b>：
+     * 不带时间范围（用户就是要"全清"），也不带类型 ——
+     * 审核类通知虽然不能"关闭"，但**已读是另一件事**（用户可以知道它存在但不想看角标）。
+     */
+    @Override
+    public int markAllRead(Long userId) {
+        if (userId == null) {
+            throw new BizException(ErrorCode.UNAUTHORIZED);
+        }
+        int updated = notificationMapper.update(null, new LambdaUpdateWrapper<Notification>()
+                .eq(Notification::getUserId, userId)
+                .eq(Notification::getIsRead, false)
+                .set(Notification::getIsRead, true)
+                .set(Notification::getReadAt, java.time.LocalDateTime.now()));
+        log.debug("全部标记已读：userId={}, 影响 {} 条", userId, updated);
+        return updated;
+    }
 }

@@ -2,6 +2,9 @@ package com.campus.treehole.controller;
 
 import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.common.result.Result;
+import com.campus.treehole.dto.response.NotificationReadAllResponse;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PutMapping;
 import com.campus.treehole.dto.response.NotificationResponse;
 import com.campus.treehole.security.UserContext;
 import com.campus.treehole.security.annotation.RequireLogin;
@@ -90,5 +93,61 @@ public class NotificationController {
     public Result<Map<String, Long>> countUnread() {
         Long userId = UserContext.requireUserId();
         return Result.success(Map.of("unreadCount", notificationService.countUnread(userId)));
+    }
+    /**
+     * 标记单条通知已读 —— {@code PUT /notifications/{id}/read}（3.7.3）。
+     */
+    @Operation(summary = "标记通知已读",
+            description = """
+                    将单条通知标记为已读。
+
+                    **⭐⭐ 必须校验归属**：否则用户可以遍历 ID 把别人的通知标为已读 ——
+                    后果虽不严重，但**属于越权**，且是自动化安全测试的必测项（T-ANON-022）。
+
+                    **⭐ 幂等**：重复标记已读返回成功、不报错（前端重试或用户连点都不该看到错误），
+                    且**不刷新首次已读时间**。
+
+                    **⭐ 先判存在、再判归属**：顺序反了会把「通知不存在」误报成「无权限」，
+                    用户看到「你没有权限」会以为是自己账号的问题。
+
+                    **错误码**：`10004`（通知不存在）· `10003`（不属于当前用户）· `10002`（未登录）。
+                    """)
+    @PutMapping("/notifications/{id}/read")
+    public Result<Void> markRead(@PathVariable Long id) {
+        Long userId = UserContext.requireUserId();
+        notificationService.markRead(id, userId);
+        return Result.success(null);
+    }
+
+    /**
+     * 全部标记已读 —— {@code PUT /notifications/read-all}（3.7.4）。
+     */
+    @Operation(summary = "全部标记已读",
+            description = """
+                    把当前用户所有未读通知标记为已读。
+
+                    **⭐⭐ 一条 UPDATE 完成**：
+
+                    ```sql
+                    UPDATE notification SET is_read = 1, read_at = NOW(3)
+                     WHERE user_id = ? AND is_read = 0
+                    ```
+
+                    **不要循环单条更新** —— 一个攒了 200 条未读的用户点一次「全部已读」
+                    就是 200 次数据库往返，而它明明可以是一次。
+
+                    **⭐ 返回 `updatedCount`**：前端可据此提示「已清理 N 条未读」，
+                    给用户明确的完成感。
+
+                    **⭐ 审核类通知也能标已读**：它不能「关闭」（合规要求必须送达），
+                    但**已读是另一件事** —— 用户可以知道它存在、只是不想看角标。
+
+                    **错误码**：`10002`（未登录）。
+                    """)
+    @PutMapping("/notifications/read-all")
+    public Result<NotificationReadAllResponse> markAllRead() {
+        Long userId = UserContext.requireUserId();
+        int updated = notificationService.markAllRead(userId);
+        return Result.success(new NotificationReadAllResponse(updated));
     }
 }

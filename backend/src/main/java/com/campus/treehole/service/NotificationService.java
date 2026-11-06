@@ -93,4 +93,32 @@ public interface NotificationService {
      * @param commenterId     评论者（用于排除"自己回复自己"）
      */
     void notifyComment(Long postId, Long commentId, Long parentCommentId, Long commenterId);
+    /**
+     * 标记单条通知已读 —— {@code PUT /notifications/{id}/read}（3.7.3）。
+     *
+     * <p><b>⭐⭐ 必须校验归属</b>：否则用户可以遍历 ID 把别人的通知标为已读 ——
+     * 后果虽不严重，但属于越权，且是自动化安全测试的必测项（T-ANON-022）。
+     *
+     * <p><b>⭐ 幂等</b>：重复标记已读返回成功，不报错
+     * （前端可能因为网络重试、或用户连点，报错只会让人困惑）。
+     *
+     * @param notificationId 通知 ID
+     * @param userId         当前用户
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 通知不存在 · {@code 10003} 不属于当前用户
+     */
+    void markRead(Long notificationId, Long userId);
+
+    /**
+     * 全部标记已读 —— {@code PUT /notifications/read-all}（3.7.4）。
+     *
+     * <p><b>⭐⭐ 必须一条 UPDATE 完成</b>：
+     * {@code UPDATE notification SET is_read=1, read_at=NOW(3) WHERE user_id=? AND is_read=0}。
+     * <b>不要循环单条更新</b> —— 一个攒了 200 条未读的用户点一次"全部已读"
+     * 就是 200 次数据库往返。
+     *
+     * @param userId 当前用户
+     * @return 本次被标记为已读的条数
+     */
+    int markAllRead(Long userId);
 }
