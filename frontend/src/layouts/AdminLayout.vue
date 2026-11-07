@@ -7,6 +7,7 @@
         <template v-if="userStore.role === 'admin'">
           <el-menu-item index="/admin/words">敏感词管理</el-menu-item>
           <el-menu-item index="/admin/users">用户管理</el-menu-item>
+          <el-menu-item index="/admin/schools">学校管理</el-menu-item>
           <el-menu-item index="/admin/logs">操作日志</el-menu-item>
           <el-menu-item index="/admin/ai">AI 配置</el-menu-item>
           <el-menu-item index="/admin/params">参数配置</el-menu-item>

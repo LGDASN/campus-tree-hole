@@ -68,6 +68,12 @@ const routes = [
         meta: { title: '用户管理', requiresAuth: true, roles: ['admin'] },
       },
       {
+        path: 'schools',
+        name: 'SchoolManage',
+        component: () => import('@/views/admin/SchoolManage.vue'),
+        meta: { title: '学校管理', requiresAuth: true, roles: ['admin'] },
+      },
+      {
         path: 'logs',
         name: 'OperationLog',
         component: () => import('@/views/admin/OperationLog.vue'),
