@@ -18,6 +18,10 @@ export default defineConfig({
         target: 'http://127.0.0.1:8080', // 显式 IPv4：node 把 localhost 解析为 ::1 时，仅绑 IPv4 的服务会连不上
         changeOrigin: true,
       },
+      '/uploads': {
+        target: 'http://127.0.0.1:8080', // 后端 WebConfig 静态映射 /uploads/**
+        changeOrigin: true,
+      },
     },
   },
 })
