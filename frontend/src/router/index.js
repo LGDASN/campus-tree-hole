@@ -27,6 +27,12 @@ const routes = [
         component: () => import('@/views/user/Profile.vue'),
         meta: { title: '个人中心', requiresAuth: true },
       },
+      {
+        path: 'settings',
+        name: 'Settings',
+        component: () => import('@/views/user/Settings.vue'),
+        meta: { title: '隐私设置', requiresAuth: true },
+      },
     ],
   },
   { path: '/login', name: 'Login', component: () => import('@/views/auth/Login.vue'), meta: { title: '登录' } },

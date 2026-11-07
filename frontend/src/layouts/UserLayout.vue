@@ -53,6 +53,14 @@
             <el-icon :size="17"><User /></el-icon>
             <span>我的</span>
           </router-link>
+          <router-link
+            to="/settings"
+            class="nav-item tap-target"
+            :class="{ active: route.path === '/settings' }"
+          >
+            <el-icon :size="17"><Setting /></el-icon>
+            <span>隐私设置</span>
+          </router-link>
         </nav>
         <div class="side-divider"></div>
         <div class="freq-section">
@@ -73,7 +81,7 @@
 <script setup>
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { HomeFilled, User, Search, MoreFilled } from '@element-plus/icons-vue'
+import { HomeFilled, User, Search, MoreFilled, Setting } from '@element-plus/icons-vue'
 import { logout as logoutApi } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
