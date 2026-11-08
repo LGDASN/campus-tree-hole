@@ -38,7 +38,7 @@
           <img
             v-for="(img, i) in post.images"
             :key="i"
-            :src="img"
+            :src="assetUrl(img)"
             class="detail-image"
             :alt="`图片 ${i + 1}`"
             @click="openImage(img)"
@@ -88,6 +88,7 @@ import { getPostDetail, toggleFavorite, toggleLike } from '@/api/post'
 import { useUserStore } from '@/stores/user'
 import { avatarColor } from '@/utils/avatar'
 import { timeAgo, ttlLabel } from '@/utils/timeAgo'
+import { assetUrl } from '@/utils/assetUrl'
 import { emotionTags, labelOf } from '@/stores/dict'
 import CommentList from '@/components/CommentList.vue'
 import EmptyState from '@/components/EmptyState.vue'
@@ -124,7 +125,7 @@ async function load() {
 }
 
 function openImage(img) {
-  window.open(img, '_blank')
+  window.open(assetUrl(img), '_blank')
 }
 
 async function toggle(action) {

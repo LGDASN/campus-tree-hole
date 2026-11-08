@@ -13,7 +13,7 @@
 
     <div v-if="(post.images && post.images.length) || post.imageCount" class="post-images">
       <template v-if="post.images && post.images.length">
-        <img v-for="(img, i) in post.images.slice(0, 3)" :key="i" :src="img" class="post-image" :alt="`图片 ${i + 1}`" />
+        <img v-for="(img, i) in post.images.slice(0, 3)" :key="i" :src="assetUrl(img)" class="post-image" :alt="`图片 ${i + 1}`" />
         <span v-if="post.images.length > 3" class="image-more">{{ post.images.length }} 张</span>
       </template>
       <span v-else class="post-image placeholder">🖼 {{ post.imageCount }} 张图片</span>
@@ -33,6 +33,7 @@
 import { computed } from 'vue'
 import { avatarColor } from '@/utils/avatar'
 import { timeAgo, ttlLabel } from '@/utils/timeAgo'
+import { assetUrl } from '@/utils/assetUrl'
 import { emotionTags, labelOf } from '@/stores/dict'
 
 // 契约 3.4.4 帖子卡片字段;3.1.6「我的树洞」无 images 数组但有 imageCount;3.1.8 收藏列表字段与 3.4.4 一致

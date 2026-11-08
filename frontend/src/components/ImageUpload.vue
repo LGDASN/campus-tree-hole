@@ -1,7 +1,7 @@
 <template>
   <div class="image-upload">
     <div v-for="(img, i) in modelValue" :key="img.url" class="upload-item uploaded">
-      <img :src="img.thumbUrl || img.url" :alt="'图片 ' + (i + 1)" />
+      <img :src="assetUrl(img.thumbUrl || img.url)" :alt="'图片 ' + (i + 1)" />
       <button class="remove-btn tap-target" type="button" title="移除" @click="removeAt(i)">×</button>
     </div>
     <el-upload
@@ -24,6 +24,7 @@ import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { uploadImage } from '@/api/upload'
 import { validateImageFile } from '@/utils/imageRules'
+import { assetUrl } from '@/utils/assetUrl'
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] }, // [{url, thumbUrl, ...}]（接口文档 3.2.1 响应）
