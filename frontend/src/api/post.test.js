@@ -67,13 +67,17 @@ describe('api/post', () => {
     expect(request.delete).toHaveBeenCalledWith('/comments/9')
   })
 
-  it('toggleLike 走 POST /posts/{id}/like', async () => {
+  it('toggleLike 默认点赞、cancel=true 取消(契约 3.5.4 带 {cancel} 请求体)', async () => {
     await toggleLike(7)
-    expect(request.post).toHaveBeenCalledWith('/posts/7/like')
+    expect(request.post).toHaveBeenCalledWith('/posts/7/like', { cancel: false })
+    await toggleLike(7, true)
+    expect(request.post).toHaveBeenCalledWith('/posts/7/like', { cancel: true })
   })
 
-  it('toggleFavorite 走 POST /posts/{id}/favorite', async () => {
+  it('toggleFavorite 默认收藏、cancel=true 取消(契约 3.5.5)', async () => {
     await toggleFavorite(7)
-    expect(request.post).toHaveBeenCalledWith('/posts/7/favorite')
+    expect(request.post).toHaveBeenCalledWith('/posts/7/favorite', { cancel: false })
+    await toggleFavorite(7, true)
+    expect(request.post).toHaveBeenCalledWith('/posts/7/favorite', { cancel: true })
   })
 })

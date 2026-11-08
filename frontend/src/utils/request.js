@@ -59,4 +59,11 @@ request.interceptors.response.use(
   }
 )
 
+// mock 数据层（文档 4.3「后端未就绪时前端先写 Mock」）：
+// dev 默认开启，设 VITE_USE_MOCK=false 切回真实后端；生产构建仅在显式 VITE_USE_MOCK=true 时包含
+if (import.meta.env.DEV && import.meta.env.VITE_USE_MOCK !== 'false') {
+  const { mockAdapter } = await import('../mock/adapter')
+  request.defaults.adapter = mockAdapter
+}
+
 export default request

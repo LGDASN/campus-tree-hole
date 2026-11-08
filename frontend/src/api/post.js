@@ -37,10 +37,10 @@ export function deleteComment(id) {
   return request.delete(`/comments/${id}`)
 }
 
-export function toggleLike(postId) {
-  return request.post(`/posts/${postId}/like`)
+export function toggleLike(postId, cancel = false) {
+  return request.post(`/posts/${postId}/like`, { cancel })
 }
 
-export function toggleFavorite(postId) {
-  return request.post(`/posts/${postId}/favorite`)
+export function toggleFavorite(postId, cancel = false) {
+  return request.post(`/posts/${postId}/favorite`, { cancel })
 }

@@ -1,0 +1,88 @@
+// mock 内存数据库 —— 仅开发演示用（文档 4.3「后端未就绪时前端先写 Mock」）。
+// 刷新页面即重置；状态与契约字段刻意一致（3.4.4 / 3.4.5 / 3.5.x / 3.1.6-3.1.8）。
+
+const pad = (n) => String(n).padStart(2, '0')
+const iso = (offsetMs) => {
+  const d = new Date(Date.now() + offsetMs)
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+export const schools = [{ id: 1, name: '演示大学', enabled: true, userCount: 12, postCount: 8 }]
+
+export const me = {
+  userId: 1,
+  phone: '138****0001',
+  school: '演示大学',
+  role: 'user',
+  status: 'normal',
+  banUntil: null,
+  banReason: null,
+  postCount: 3,
+  commentCount: 2,
+  favoriteCount: 2,
+}
+
+const NAMES = ['今晚的橘猫', '午后的海鸥', '雨天的路灯', '困倦的剪影', '热心的玻璃杯', '安静的实验报告', '清晨的慢车', '打盹的台灯']
+
+let seqPost = 200
+let seqComment = 600
+let seqIdentity = 900
+
+function makePost({ content, emotionTag = 'none', ttl = 86400, mine = false, images = [], status = 'published', likeCount = 0, commentCount = 0, favoriteCount = 0, ageMin = 0, displayName }) {
+  seqPost += 1
+  const id = seqPost
+  return {
+    postId: id,
+    id,
+    displayName: displayName || (mine ? '今晚的橘猫' : NAMES[id % NAMES.length]),
+    avatarSeed: `seed-${id}`,
+    content,
+    images,
+    emotionTag,
+    ipRegion: '江西',
+    status,
+    likeCount,
+    commentCount,
+    favoriteCount,
+    liked: false,
+    favorited: false,
+    destroyAt: ttl === 0 ? null : iso(ageMin * 60000 + ttl * 1000),
+    createdAt: iso(-ageMin * 60000),
+    school: '演示大学',
+    mine,
+  }
+}
+
+export const db = {
+  posts: [
+    makePost({ content: '期末周真的好累，感觉快撑不住了……有人一起加油吗', emotionTag: 'anxious', likeCount: 5, commentCount: 2, favoriteCount: 1, ageMin: 5 }),
+    makePost({ content: '今天食堂的糖醋排骨居然没被抢完，开心！', emotionTag: 'happy', ttl: 3600, likeCount: 2, ageMin: 40 }),
+    makePost({ content: '图书馆几点关门？在线等', emotionTag: 'help', likeCount: 1, commentCount: 2, ageMin: 70 }),
+    makePost({ content: '六级听力真的有人能全对吗，感觉自己在听天书', emotionTag: 'complain', likeCount: 8, commentCount: 3, ageMin: 150 }),
+    makePost({ content: '谢谢你，帮我捡到校园卡的陌生人', emotionTag: 'thank', ttl: 604800, likeCount: 15, commentCount: 1, ageMin: 300 }),
+    makePost({ content: '深夜赶论文，有没有一起肝的', emotionTag: 'slack', ttl: 0, likeCount: 3, ageMin: 600 }),
+    makePost({ content: '今天的实验报告写得我想哭', emotionTag: 'sad', likeCount: 4, commentCount: 1, ageMin: 800 }),
+    makePost({ content: '表白墙的这位同学，我也喜欢你很久了', emotionTag: 'confess', ttl: 21600, likeCount: 20, commentCount: 5, ageMin: 1000 }),
+    makePost({ content: '这是我的第一条树洞（我的帖子）', emotionTag: 'none', mine: true, ageMin: 30 }),
+    makePost({ content: '考试周求组队复习（我的帖子）', emotionTag: 'anxious', mine: true, likeCount: 1, ageMin: 200 }),
+    makePost({ content: '这条待审中（我的帖子）', emotionTag: 'none', mine: true, status: 'pending', ageMin: 10 }),
+  ],
+  comments: [
+    // { commentId, postId, parentId, displayName, avatarSeed, content, isAuthor, likeCount, status, mine, createdAt }
+    { commentId: 601, postId: 201, parentId: null, displayName: '午后的海鸥', avatarSeed: 'gull-1', content: '抱抱，期末周大家都这样，撑过去就好了 💪', isAuthor: false, likeCount: 2, status: 'published', mine: false, createdAt: iso(-200000) },
+    { commentId: 602, postId: 201, parentId: null, displayName: '雨天的路灯', avatarSeed: 'lamp-2', content: '一起加油！', isAuthor: false, likeCount: 0, status: 'published', mine: false, createdAt: iso(-160000) },
+    { commentId: 603, postId: 201, parentId: 601, displayName: '今晚的橘猫', avatarSeed: 'cat-1', content: '回复 @午后的海鸥：谢谢你，有被安慰到', isAuthor: true, likeCount: 0, status: 'published', mine: true, createdAt: iso(-120000) },
+    { commentId: 604, postId: 201, parentId: 601, displayName: '困倦的剪影', avatarSeed: 'shadow-3', content: '回复 @午后的海鸥：+1', isAuthor: false, likeCount: 0, status: 'published', mine: false, createdAt: iso(-80000) },
+    { commentId: 605, postId: 201, parentId: 601, displayName: '热心的玻璃杯', avatarSeed: 'cup-4', content: '回复 @午后的海鸥：这条要展开更多才看得到', isAuthor: false, likeCount: 0, status: 'published', mine: false, createdAt: iso(-40000) },
+    { commentId: 606, postId: 203, parentId: null, displayName: '安静的实验报告', avatarSeed: 'report-5', content: '一般 22:30 闭馆，考试周 23:00', isAuthor: false, likeCount: 3, status: 'published', mine: false, createdAt: iso(-3600000) },
+    { commentId: 607, postId: 203, parentId: null, displayName: '今晚的橘猫', avatarSeed: 'cat-1', content: '谢谢！', isAuthor: true, likeCount: 0, status: 'published', mine: true, createdAt: iso(-3400000) },
+    { commentId: 608, postId: 209, parentId: null, displayName: '打盹的台灯', avatarSeed: 'lamp-6', content: '我的评论示例（带帖子摘要）', isAuthor: false, likeCount: 0, status: 'published', mine: true, createdAt: iso(-5000000) },
+  ],
+  likes: new Set(), // 存 postId 字符串，当前 mock 用户的状态
+  favorites: new Set(),
+  nextPostId: () => { seqPost += 1; return seqPost },
+  nextCommentId: () => { seqComment += 1; return seqComment },
+  nextIdentityId: () => { seqIdentity += 1; return seqIdentity },
+}
+
+export const identityNames = ['云端的鲸鱼', '深夜的纸飞机', '慢半拍的闹钟', '窗边的绿萝', '发呆的日历']
