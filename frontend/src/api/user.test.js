@@ -5,7 +5,7 @@ vi.mock('@/utils/request', () => ({
 }))
 
 import request from '@/utils/request'
-import { getMe, updatePrivacy, changePassword, getMyPosts, getAnonymousIdentity, regenerateIdentity } from './user'
+import { getMe, updatePrivacy, changePassword, getMyPosts, getMyComments, getMyFavorites, getAnonymousIdentity, regenerateIdentity } from './user'
 
 describe('api/user', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -28,6 +28,16 @@ describe('api/user', () => {
   it('getMyPosts 走 GET /user/posts 且参数进 params', async () => {
     await getMyPosts({ cursor: 1, size: 10 })
     expect(request.get).toHaveBeenCalledWith('/user/posts', { params: { cursor: 1, size: 10 } })
+  })
+
+  it('getMyComments 走 GET /user/comments 参数进 params', async () => {
+    await getMyComments({ cursor: 1, size: 10 })
+    expect(request.get).toHaveBeenCalledWith('/user/comments', { params: { cursor: 1, size: 10 } })
+  })
+
+  it('getMyFavorites 走 GET /user/favorites', async () => {
+    await getMyFavorites({ cursor: 1 })
+    expect(request.get).toHaveBeenCalledWith('/user/favorites', { params: { cursor: 1 } })
   })
 
   it('getAnonymousIdentity 参数进 params', async () => {

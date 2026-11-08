@@ -13,6 +13,14 @@ export function getMyPosts(params) {
   return request.get('/user/posts', { params })
 }
 
+export function getMyComments(params) {
+  return request.get('/user/comments', { params })
+}
+
+export function getMyFavorites(params) {
+  return request.get('/user/favorites', { params })
+}
+
 export function updatePrivacy(data) {
   return request.put('/user/privacy', data)
 }

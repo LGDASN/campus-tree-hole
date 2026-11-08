@@ -20,18 +20,18 @@
         </div>
 
         <div class="count-row">
-          <div class="count-card">
+          <router-link to="/my-posts" class="count-card">
             <div class="count-num">{{ me.postCount }}</div>
             <div class="count-label">我的树洞</div>
-          </div>
-          <div class="count-card">
+          </router-link>
+          <router-link to="/my-comments" class="count-card">
             <div class="count-num">{{ me.commentCount }}</div>
             <div class="count-label">我的评论</div>
-          </div>
-          <div class="count-card">
+          </router-link>
+          <router-link to="/my-favorites" class="count-card">
             <div class="count-num">{{ me.favoriteCount }}</div>
             <div class="count-label">我的收藏</div>
-          </div>
+          </router-link>
         </div>
       </template>
 
@@ -140,6 +140,12 @@ onMounted(load)
   padding: 14px 0;
   border-radius: var(--radius-md);
   background: var(--tag-bg);
+  text-decoration: none;
+  transition: transform 0.15s ease;
+}
+
+.count-card:hover {
+  transform: translateY(-2px);
 }
 
 .count-num {
