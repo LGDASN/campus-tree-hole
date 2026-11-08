@@ -28,28 +28,40 @@
 
     <section class="publish-section">
       <h4>定时销毁</h4>
-      <p class="section-hint">1 小时 / 6 小时 / 24 小时 / 7 天 / 永久 —— TTL 选择器与 ≤24h 二次确认阶段三接入</p>
+      <TtlPicker v-model="ttl" />
     </section>
 
     <section class="publish-section">
       <h4>情绪标签</h4>
-      <p class="section-hint">10 类情绪标签选择器阶段三接入</p>
+      <EmotionTagPicker v-model="emotionTag" />
     </section>
 
-    <el-button class="publish-btn tap-target" type="primary" disabled>发布（阶段三接入）</el-button>
+    <el-button class="publish-btn tap-target" type="primary" :loading="submitting" @click="submit">
+      发布
+    </el-button>
   </div>
 </template>
 
 <script setup>
 import { ref } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { createPost } from '@/api/post'
+import { DEFAULT_TTL } from '@/utils/ttlOptions'
 import AnonymousBadge from '@/components/AnonymousBadge.vue'
 import ImageUpload from '@/components/ImageUpload.vue'
+import TtlPicker from '@/components/TtlPicker.vue'
+import EmotionTagPicker from '@/components/EmotionTagPicker.vue'
 
-// 骨架期：结构与校验就绪，提交接口阶段三接入（文档阶段二任务 8「先搭结构与校验」）
+const router = useRouter()
+
 const content = ref('')
 const contentError = ref('')
 const identity = ref(null)
 const images = ref([])
+const ttl = ref(DEFAULT_TTL)
+const emotionTag = ref('none')
+const submitting = ref(false)
 
 function validate() {
   const text = content.value.trim()
@@ -63,6 +75,30 @@ function validate() {
   }
   contentError.value = ''
   return true
+}
+
+async function submit() {
+  if (!validate()) return
+  submitting.value = true
+  try {
+    // 契约 3.4.1：回传预览身份避免服务端重复生成；images 传 url 数组；ttl 用秒
+    const data = await createPost({
+      content: content.value.trim(),
+      images: images.value.map((i) => i.url),
+      emotionTag: emotionTag.value,
+      ttl: ttl.value,
+      anonymousIdentityId: identity.value?.anonymousIdentityId ?? undefined,
+    })
+    if (data.status === 'pending') {
+      // intercept 命中：受理成功、等待审核（不是失败，不能弹错误）
+      await ElMessageBox.alert('内容正在审核，通过后自动发布', '已提交', { confirmButtonText: '知道了' })
+    } else {
+      ElMessage.success('发布成功')
+    }
+    router.push('/home')
+  } finally {
+    submitting.value = false
+  }
 }
 </script>
 
