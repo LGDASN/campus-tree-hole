@@ -22,10 +22,13 @@ describe('composables/useCursorList', () => {
 
   it('loadingMore 期间重复调用 loadMore 只发一次请求(防上滑竞态)', async () => {
     let resolveFetch
-    const fetcher = vi.fn(() => new Promise((r) => { resolveFetch = r }))
+    const fetcher = vi
+      .fn()
+      .mockResolvedValueOnce({ list: [1], nextCursor: 1, hasMore: true }) // reset 用
+      .mockImplementationOnce(() => new Promise((r) => { resolveFetch = r })) // loadMore 用
     const p = useCursorList(fetcher, { size: 2 })
     await p.reset()
-    p.hasMore.value = true
+    expect(p.hasMore.value).toBe(true)
 
     const first = p.loadMore()
     await p.loadMore() // 竞态：未结束时再次触发，应直接 return
