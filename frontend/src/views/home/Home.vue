@@ -23,8 +23,16 @@
 
       <template v-else>
         <PostCard v-for="post in feed.list.value" :key="post.postId" :post="post" />
+        <!-- 游客未选学校:给出明确的重新打开入口(评审 Important #3) -->
         <EmptyState
-          v-if="!feed.loading.value && feed.list.value.length === 0"
+          v-if="!feed.loading.value && !feed.error.value && feed.list.value.length === 0 && !school"
+          title="请先选择学校"
+          description="游客浏览需先选择学校，才能看到本校树洞"
+          action-text="选择学校"
+          @action="openSchoolPicker"
+        />
+        <EmptyState
+          v-else-if="!feed.loading.value && feed.list.value.length === 0"
           title="这里还空空的"
           :description="keyword ? '没有找到相关树洞' : '还没有树洞，来发第一条吧'"
         />
@@ -34,13 +42,23 @@
       </template>
     </div>
 
-    <!-- 游客学校选择(契约 3.4.4:未登录时列表必须传 school) -->
-    <el-dialog v-model="schoolPickerVisible" title="选择你的学校" width="340px" :close-on-click-modal="false">
+    <!-- 游客学校选择(契约 3.4.4:未登录时列表必须传 school)。
+         不可通过 ESC/X 关闭 —— 未选学校时首页无处可去,只能选完开始浏览 -->
+    <el-dialog
+      v-model="schoolPickerVisible"
+      title="选择你的学校"
+      width="340px"
+      :close-on-click-modal="false"
+      :close-on-press-escape="false"
+      :show-close="false"
+    >
       <p class="school-tip">游客浏览需先选择学校，仅展示本校内容</p>
-      <el-select v-model="pickedSchoolId" placeholder="选择学校" style="width: 100%">
+      <el-select v-model="pickedSchoolId" placeholder="选择学校" style="width: 100%" :loading="schoolsLoading">
         <el-option v-for="s in schools" :key="s.id" :value="s.id" :label="s.name" />
       </el-select>
+      <p v-if="!schoolsLoading && schools.length === 0" class="school-tip">学校列表加载失败</p>
       <template #footer>
+        <el-button v-if="!schoolsLoading && schools.length === 0" @click="openSchoolPicker">重新加载</el-button>
         <el-button type="primary" :disabled="!pickedSchoolId" @click="confirmSchool">开始浏览</el-button>
       </template>
     </el-dialog>
@@ -80,10 +98,24 @@ const feed = useCursorList(fetcher, { size: 10 })
 const sentinel = ref(null)
 let observer = null
 
+const schoolsLoading = ref(false)
+
+async function openSchoolPicker() {
+  schoolPickerVisible.value = true
+  schoolsLoading.value = true
+  try {
+    schools.value = await getSchools()
+  } catch {
+    // request 层已 toast;保持弹窗打开,提供「重新加载」
+    schools.value = []
+  } finally {
+    schoolsLoading.value = false
+  }
+}
+
 async function ensureSchool() {
   if (school.value) return true
-  schoolPickerVisible.value = true
-  if (!schools.value.length) schools.value = await getSchools()
+  await openSchoolPicker()
   return false
 }
 

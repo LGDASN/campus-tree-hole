@@ -96,7 +96,8 @@ export async function mockAdapter(config) {
   if (url === '/user/comments' && method === 'get') {
     const err = requireLogin(auth)
     if (err) return err
-    const mineComments = db.comments.filter((c) => c.mine)
+    // 先补 id(commentId)再分页 —— paginateByIdDesc 按 id 排序取游标
+    const mineComments = db.comments.filter((c) => c.mine).map((c) => ({ ...c, id: c.commentId }))
     const page = paginateByIdDesc(mineComments, cursor, size)
     const list = page.list.map((c) => {
       const post = db.posts.find((p) => p.postId === c.postId)

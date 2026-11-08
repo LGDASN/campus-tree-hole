@@ -10,33 +10,41 @@ export function useCursorList(fetcher, { size = 10 } = {}) {
   const cursor = ref(null)
   const error = ref(false)
 
+  // 代数计数器:reset 换筛选时,在途 loadMore 的过期结果一律丢弃,防止旧筛选混入新列表
+  let generation = 0
+
   async function reset() {
+    const gen = ++generation
     loading.value = true
     error.value = false
     try {
       const res = await fetcher({ cursor: null, size })
+      if (gen !== generation) return // 已被更新的 reset 取代
       list.value = res.list || []
       cursor.value = res.nextCursor ?? null
       hasMore.value = !!res.hasMore
     } catch {
-      error.value = true
+      if (gen === generation) error.value = true
     } finally {
-      loading.value = false
+      loadingMore.value = false // 本次 reset 使任何在途 loadMore 失效
+      if (gen === generation) loading.value = false
     }
   }
 
   async function loadMore() {
     if (loadingMore.value || !hasMore.value || loading.value) return
+    const gen = generation
     loadingMore.value = true
     try {
       const res = await fetcher({ cursor: cursor.value, size })
+      if (gen !== generation) return // 期间发生过 reset,丢弃过期页
       list.value = [...list.value, ...(res.list || [])]
       cursor.value = res.nextCursor ?? null
       hasMore.value = !!res.hasMore
     } catch {
       // 保持现状，下次上滑重试
     } finally {
-      loadingMore.value = false
+      if (gen === generation) loadingMore.value = false
     }
   }
 
