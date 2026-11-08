@@ -244,20 +244,24 @@ export async function mockAdapter(config) {
     const postId = Number(commentsMatch[1])
     const post = db.posts.find((p) => p.postId === postId)
     if (!post) return fail(10004, '帖子不存在')
-    const all = db.comments.filter((c) => c.postId === postId && c.status !== 'deleted')
-    const shape = (c) => ({
-      commentId: c.commentId, displayName: c.displayName, avatarSeed: c.avatarSeed, content: c.content,
-      replyToName: null, likeCount: c.likeCount, createdAt: c.createdAt, replies: [], isAuthor: c.isAuthor, status: c.status,
-    })
+    // 先 shape(补 id 供分页排序),再分页 —— 契约 3.5.2:时间正序
+    const all = db.comments
+      .filter((c) => c.postId === postId && c.status !== 'deleted')
+      .map((c) => ({
+        id: c.commentId,
+        commentId: c.commentId, displayName: c.displayName, avatarSeed: c.avatarSeed, content: c.content,
+        replyToName: null, likeCount: c.likeCount, createdAt: c.createdAt, replies: [], isAuthor: c.isAuthor, status: c.status,
+        parentId: c.parentId,
+      }))
     if (params.parentId) {
       const page = paginateByIdDesc(all.filter((c) => c.parentId === Number(params.parentId)), cursor, size)
-      return ok({ list: page.list.map(shape).reverse(), nextCursor: page.nextCursor, hasMore: page.hasMore })
+      return ok({ list: page.list.reverse(), nextCursor: page.nextCursor, hasMore: page.hasMore })
     }
     const parents = all.filter((c) => !c.parentId)
     const page = paginateByIdDesc(parents, cursor, size)
     const list = page.list.map((c) => ({
-      ...shape(c),
-      replies: all.filter((r) => r.parentId === c.commentId).slice(0, 3).map(shape),
+      ...c,
+      replies: all.filter((r) => r.parentId === c.commentId).slice(0, 3),
     }))
     return ok({ list: list.reverse(), nextCursor: page.nextCursor, hasMore: page.hasMore })
   }

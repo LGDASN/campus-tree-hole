@@ -74,6 +74,7 @@ export const db = {
     { commentId: 603, postId: 201, parentId: 601, displayName: '今晚的橘猫', avatarSeed: 'cat-1', content: '回复 @午后的海鸥：谢谢你，有被安慰到', isAuthor: true, likeCount: 0, status: 'published', mine: true, createdAt: iso(-120000) },
     { commentId: 604, postId: 201, parentId: 601, displayName: '困倦的剪影', avatarSeed: 'shadow-3', content: '回复 @午后的海鸥：+1', isAuthor: false, likeCount: 0, status: 'published', mine: false, createdAt: iso(-80000) },
     { commentId: 605, postId: 201, parentId: 601, displayName: '热心的玻璃杯', avatarSeed: 'cup-4', content: '回复 @午后的海鸥：这条要展开更多才看得到', isAuthor: false, likeCount: 0, status: 'published', mine: false, createdAt: iso(-40000) },
+    { commentId: 609, postId: 201, parentId: 601, displayName: '清晨的慢车', avatarSeed: 'train-7', content: '回复 @午后的海鸥：第四条回复，展开更多可见', isAuthor: false, likeCount: 0, status: 'published', mine: false, createdAt: iso(-20000) },
     { commentId: 606, postId: 203, parentId: null, displayName: '安静的实验报告', avatarSeed: 'report-5', content: '一般 22:30 闭馆，考试周 23:00', isAuthor: false, likeCount: 3, status: 'published', mine: false, createdAt: iso(-3600000) },
     { commentId: 607, postId: 203, parentId: null, displayName: '今晚的橘猫', avatarSeed: 'cat-1', content: '谢谢！', isAuthor: true, likeCount: 0, status: 'published', mine: true, createdAt: iso(-3400000) },
     { commentId: 608, postId: 209, parentId: null, displayName: '打盹的台灯', avatarSeed: 'lamp-6', content: '我的评论示例（带帖子摘要）', isAuthor: false, likeCount: 0, status: 'published', mine: true, createdAt: iso(-5000000) },

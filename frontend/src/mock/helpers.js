@@ -12,6 +12,8 @@ export function paginateByIdDesc(list, cursor, size) {
 
 export function filterPosts(posts, { emotionTag, keyword, school } = {}) {
   return posts.filter((p) => {
+    // 四层过滤链(契约 3.4.4):仅 published 进公开列表(pending/blocked/limited/destroyed 均不出现)
+    if (p.status !== 'published') return false
     if (school && p.school !== school) return false
     if (emotionTag && p.emotionTag !== emotionTag) return false
     if (keyword && !(p.content || '').includes(keyword)) return false
