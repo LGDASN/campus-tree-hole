@@ -5,7 +5,13 @@
         <router-link to="/home" class="logo tap-target">校园树洞</router-link>
       </div>
       <div class="top-search">
-        <el-input placeholder="搜索树洞（搜索功能阶段三接入）" clearable class="search-input">
+        <el-input
+          v-model="searchText"
+          placeholder="搜索树洞，回车搜索"
+          clearable
+          class="search-input"
+          @keyup.enter="doSearch"
+        >
           <template #prefix>
             <el-icon><Search /></el-icon>
           </template>
@@ -79,7 +85,7 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { HomeFilled, User, Search, MoreFilled, Setting } from '@element-plus/icons-vue'
 import { logout as logoutApi } from '@/api/auth'
@@ -91,6 +97,14 @@ const router = useRouter()
 const userStore = useUserStore()
 
 const avatarChar = computed(() => (userStore.school || '我').slice(0, 1))
+
+// 顶栏搜索(契约 3.4.6):回车后跳首页搜索模式
+const searchText = ref('')
+function doSearch() {
+  const kw = searchText.value.trim()
+  if (!kw) return
+  router.push({ path: '/home', query: { keyword: kw } })
+}
 
 function handleCommand(command) {
   if (command === 'profile') {
