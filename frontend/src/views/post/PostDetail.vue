@@ -69,11 +69,8 @@
           </button>
         </div>
 
-        <!-- AI 回复(契约 3.4.5 内嵌)。FR-AI-005:必须渲染 aiDisclosureText,这是法定义务 -->
-        <div v-if="post.aiReply" class="ai-reply">
-          <p class="ai-content">{{ post.aiReply.content }}</p>
-          <span class="ai-badge">{{ post.aiReply.aiDisclosureText || '本回复由 AI 生成' }}</span>
-        </div>
+        <!-- AI 回复(契约 3.4.5 内嵌)。FR-AI-005:必须渲染 aiDisclosureText,法定义务,由 AiReplyBubble 保证 -->
+        <AiReplyBubble v-if="post.aiReply" :reply="post.aiReply" />
 
         <CommentList :post-id="post.postId" />
 
@@ -96,6 +93,7 @@ import { emotionTags, labelOf } from '@/stores/dict'
 import CommentList from '@/components/CommentList.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import ReportDialog from '@/components/ReportDialog.vue'
+import AiReplyBubble from '@/components/AiReplyBubble.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -297,31 +295,6 @@ onMounted(load)
 .action-btn:disabled {
   cursor: not-allowed;
   opacity: 0.7;
-}
-
-.ai-reply {
-  margin-bottom: 16px;
-  padding: 12px 14px;
-  border-radius: var(--radius-md);
-  background: var(--tag-bg);
-  border: 1px dashed var(--border-strong);
-}
-
-.ai-content {
-  margin: 0;
-  font-size: 14px;
-  line-height: 1.7;
-  color: var(--text-1);
-}
-
-.ai-badge {
-  display: inline-block;
-  margin-top: 8px;
-  font-size: 11px;
-  color: var(--text-3);
-  border: 1px solid var(--border-strong);
-  border-radius: 999px;
-  padding: 2px 10px;
 }
 
 .load-failed {

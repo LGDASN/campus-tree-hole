@@ -86,6 +86,12 @@ const routes = [
         meta: { title: '任务处置', requiresAuth: true, roles: ['auditor', 'admin'] },
       },
       {
+        path: 'ai-labels',
+        name: 'AiLabels',
+        component: () => import('@/views/admin/AiLabels.vue'),
+        meta: { title: 'AI 识别结果', requiresAuth: true, roles: ['auditor', 'admin'] },
+      },
+      {
         path: 'words',
         name: 'WordManage',
         component: () => import('@/views/admin/WordManage.vue'),

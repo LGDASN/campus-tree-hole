@@ -4,6 +4,7 @@
       <div class="admin-logo">树洞管理端</div>
       <el-menu :default-active="route.path" router class="admin-menu">
         <el-menu-item index="/admin/audit">审核队列</el-menu-item>
+        <el-menu-item index="/admin/ai-labels">AI 识别结果</el-menu-item>
         <template v-if="userStore.role === 'admin'">
           <el-menu-item index="/admin/words">敏感词管理</el-menu-item>
           <el-menu-item index="/admin/users">用户管理</el-menu-item>
