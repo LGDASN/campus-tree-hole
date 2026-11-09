@@ -21,11 +21,6 @@
         <span class="field-label">证据截图(选填,最多 3 张)</span>
         <ImageUpload v-model="evidenceUrls" :max="3" />
       </div>
-
-      <template #footer>
-        <el-button @click="emit('update:modelValue', false)">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submit">提交举报</el-button>
-      </template>
     </template>
 
     <template v-else>
@@ -35,9 +30,14 @@
         <p class="crisis-text">{{ CRISIS_TEXT }}</p>
         <p class="crisis-note">这条内容不会被限制展示。如果你正处于危机中,请立即联系身边可信任的人或拨打援助热线。</p>
       </div>
-      <template #footer>
-        <el-button type="primary" @click="closeAll">知道了</el-button>
+    </template>
+
+    <template #footer>
+      <template v-if="!crisis">
+        <el-button @click="emit('update:modelValue', false)">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submit">提交举报</el-button>
       </template>
+      <el-button v-else type="primary" @click="closeAll">知道了</el-button>
     </template>
   </el-dialog>
 </template>
