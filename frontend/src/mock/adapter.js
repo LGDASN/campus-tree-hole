@@ -1,7 +1,7 @@
 // 自定义 axios adapter：按接口文档契约返回 {code, message, data}，只用于开发演示。
 // 真实后端就绪后设 VITE_USE_MOCK=false 即切回（见 request.js）。
 import { auditReasons, db, identityNames, me, mockAuditTasks, mockOperationLogs, mockWords, schools } from './db'
-import { filterPosts, matchWords, paginateByIdDesc } from './helpers'
+import { filterPosts, matchWords, paginateByIdDesc, paginateOrdered } from './helpers'
 
 const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms))
 const ok = (data) => ({ status: 200, statusText: 'OK', headers: {}, config: {}, data: { code: 0, message: 'success', data } })
