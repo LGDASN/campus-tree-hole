@@ -120,3 +120,51 @@ export const mockOperationLogs = [
   { logId: 8001, operatorId: 2, operatorRole: 'auditor', action: 'BLOCK_POST', targetType: 'post', targetId: 1008, reason: '包含人身攻击内容', beforeSnapshot: { status: 'published' }, afterSnapshot: { status: 'blocked' }, createdAt: iso(-1 * 3600000) },
   { logId: 8002, operatorId: 1, operatorRole: 'admin', action: 'EDIT_WORD', targetType: 'word', targetId: 2, reason: '误伤较多,降级为 log', beforeSnapshot: { action: 'intercept' }, afterSnapshot: { action: 'log' }, createdAt: iso(-3 * 3600000) },
 ]
+
+// ==================== 举报/通知/AI/用户/参数(阶段五) ====================
+
+export const reportReasonsMock = [
+  { code: 'bullying', name: '网络霸凌/骚扰', priority: 'urgent' },
+  { code: 'abuse', name: '人身攻击/辱骂', priority: 'high' },
+  { code: 'porn', name: '色情低俗', priority: 'high' },
+  { code: 'rumor', name: '虚假信息/谣言', priority: 'high' },
+  { code: 'politics', name: '涉政违法', priority: 'urgent' },
+  { code: 'privacy', name: '泄露他人隐私', priority: 'urgent' },
+  { code: 'self_harm', name: '自伤/自杀倾向', priority: 'urgent', crisisIntervention: true },
+  { code: 'ad', name: '广告营销', priority: 'medium' },
+  { code: 'other', name: '其他', priority: 'medium' },
+]
+
+export const mockReports = [] // {reportId, targetType, targetId, reasonCode, reasonName, reasonDetail, evidenceUrls, status, handleResult, handledAt, createdAt, mine}
+
+export const mockNotifications = [
+  { notificationId: 9001, type: 'like', title: '5 人赞了你的树洞', content: '', targetType: 'post', targetId: 201, isRead: false, createdAt: iso(-10 * 60000) },
+  { notificationId: 9002, type: 'comment', title: '有人回复了你的树洞', content: '', targetType: 'post', targetId: 201, isRead: false, createdAt: iso(-60 * 60000) },
+  { notificationId: 9003, type: 'audit', title: '你的内容已被限制展示', content: '原因：包含人身攻击内容。如有异议可提交申诉。', targetType: 'post', targetId: 1008, isRead: true, createdAt: iso(-3 * 3600000) },
+]
+
+export const mockAiLabels = [
+  { labelId: 7001, targetType: 'post', targetId: 208, displayName: '清晨的慢车', contentPreview: '低价出售考研资料，加微信 xxxx', provider: 'deepseek/1.0', riskScore: 0.87, labels: [{ label: 'ad', score: 0.87 }], emotionGuess: null, emotionSource: 'user', isFalsePositive: false, createdAt: iso(-1 * 3600000) },
+  { labelId: 7002, targetType: 'post', targetId: 209, displayName: '今晚的橘猫', contentPreview: '考试周求组队复习', provider: 'deepseek/1.0', riskScore: 0.21, labels: [{ label: 'negative_emotion', score: 0.21 }], emotionGuess: null, emotionSource: 'user', isFalsePositive: false, createdAt: iso(-2 * 3600000) },
+]
+
+export const mockAiConfig = {
+  auditEnabled: true, auditThreshold: 0.7, auditTimeoutMs: 5000,
+  replyEnabled: true, replyTimeoutMs: 8000, replyDailyLimit: 200,
+  provider: 'deepseek/1.0', apiKeyConfigured: false,
+  fallbackTemplates: ['看到你的分享了，希望你能好受一些。', '谢谢你愿意说出来，我们都在。'],
+}
+
+export const mockUsers = [
+  { userId: 1, phone: '138****0001', school: '演示大学', role: 'admin', status: 'normal', banUntil: null, banReason: null, postCount: 3, violationCount: 0, createdAt: iso(-30 * 86400000) },
+  { userId: 3, phone: '138****0003', school: '演示大学', role: 'user', status: 'normal', banUntil: null, banReason: null, postCount: 5, violationCount: 1, createdAt: iso(-20 * 86400000) },
+  { userId: 4, phone: '139****5053', school: '演示大学', role: 'user', status: 'muted', banUntil: iso(3 * 86400000), banReason: '多次发布人身攻击内容', postCount: 1, violationCount: 2, createdAt: iso(-2 * 86400000) },
+]
+
+export const mockParams = {
+  ttlOptions: [3600, 21600, 86400, 604800, 0], defaultTtl: 86400,
+  postRateLimit: { perHour: 10, perDay: 30 }, commentRateLimit: { perHour: 30 },
+  reportRateLimit: { perHour: 30 }, searchRateLimit: { perMinute: 30 },
+  uploadRateLimit: { perHour: 30 }, regenerateLimit: { perMinute: 20 },
+  aiAuditThreshold: 0.7,
+}

@@ -1,6 +1,10 @@
 // 自定义 axios adapter：按接口文档契约返回 {code, message, data}，只用于开发演示。
 // 真实后端就绪后设 VITE_USE_MOCK=false 即切回（见 request.js）。
-import { auditReasons, db, identityNames, me, mockAuditTasks, mockOperationLogs, mockWords, schools } from './db'
+import {
+  auditReasons, db, identityNames, me, mockAiConfig, mockAiLabels, mockAuditTasks,
+  mockNotifications, mockOperationLogs, mockParams, mockReports, mockUsers, mockWords,
+  reportReasonsMock, schools,
+} from './db'
 import { filterPosts, matchWords, paginateByIdDesc, paginateOrdered } from './helpers'
 
 const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms))
@@ -408,6 +412,150 @@ export async function mockAdapter(config) {
     const pageSize = Math.min(Number(params.size) || 20, 100)
     const start = (pageNum - 1) * pageSize
     return ok({ list: list.slice(start, start + pageSize), total: list.length, page: pageNum, size: pageSize })
+  }
+
+  // ===== 举报(3.6) =====
+  if (url === '/reports/reasons' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    return ok(reportReasonsMock)
+  }
+  if (url === '/reports' && method === 'post') {
+    const err = requireLogin(auth)
+    if (err) return err
+    const reason = reportReasonsMock.find((r) => r.code === body.reasonCode)
+    if (!reason) return fail(10001, '举报理由非法')
+    if (mockReports.some((r) => r.targetType === body.targetType && r.targetId === body.targetId && r.mine)) {
+      return fail(20004, '你已举报过该内容')
+    }
+    const id = (mockReports[mockReports.length - 1]?.reportId || 300) + 1
+    const merged = mockReports.some((r) => r.targetType === body.targetType && r.targetId === body.targetId)
+    mockReports.push({
+      reportId: id, targetType: body.targetType, targetId: body.targetId, reasonCode: body.reasonCode,
+      reasonName: reason.name, reasonDetail: body.reasonDetail || '', evidenceUrls: body.evidenceUrls || [],
+      status: 'pending', handleResult: null, handledAt: null, createdAt: iso(0), mine: true,
+    })
+    const data = { reportId: id, status: 'pending', merged }
+    if (body.reasonCode === 'self_harm') data.crisisIntervention = true // 危机干预:不限制内容
+    return ok(data)
+  }
+  if (url === '/reports/mine' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    let mine = mockReports.filter((r) => r.mine)
+    if (params.status) mine = mine.filter((r) => r.status === params.status)
+    const page = paginateByIdDesc(mine.map((r) => ({ ...r, id: r.reportId })), cursor, size)
+    const STATUS_NAMES = { pending: '处理中', valid: '举报成立', invalid: '举报不成立', duplicate: '重复举报' }
+    const list = page.list.map((r) => ({
+      reportId: r.reportId, targetType: r.targetType, targetId: r.targetId, reasonCode: r.reasonCode,
+      reasonName: r.reasonName, status: r.status, statusName: STATUS_NAMES[r.status] || r.status,
+      handleResult: r.handleResult, handledAt: r.handledAt, createdAt: r.createdAt,
+    }))
+    return ok({ list, nextCursor: page.nextCursor, hasMore: page.hasMore })
+  }
+
+  // ===== 通知(3.7) =====
+  if (url === '/notifications' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    let list = mockNotifications
+    if (params.type) list = list.filter((n) => n.type === params.type)
+    const page = paginateByIdDesc(list.map((n) => ({ ...n, id: n.notificationId })), cursor, size)
+    return ok({ list: page.list, nextCursor: page.nextCursor, hasMore: page.hasMore })
+  }
+  if (url === '/notifications/unread-count' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    return ok({ unreadCount: mockNotifications.filter((n) => !n.isRead).length })
+  }
+  const readMatch = url.match(/^\/notifications\/(\d+)\/read$/)
+  if (readMatch && method === 'put') {
+    const err = requireLogin(auth)
+    if (err) return err
+    const n = mockNotifications.find((x) => x.notificationId === Number(readMatch[1]))
+    if (!n) return fail(10004, '通知不存在')
+    n.isRead = true
+    return ok(null)
+  }
+  if (url === '/notifications/read-all' && method === 'put') {
+    const err = requireLogin(auth)
+    if (err) return err
+    const updated = mockNotifications.filter((n) => !n.isRead)
+    updated.forEach((n) => { n.isRead = true })
+    return ok({ updatedCount: updated.length })
+  }
+
+  // ===== AI(3.10) =====
+  if (url === '/ai/labels' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    let list = mockAiLabels
+    if (params.minScore != null) list = list.filter((l) => l.riskScore >= Number(params.minScore))
+    if (params.maxScore != null) list = list.filter((l) => l.riskScore <= Number(params.maxScore))
+    if (params.falsePositive != null) list = list.filter((l) => String(l.isFalsePositive) === String(params.falsePositive))
+    const page = paginateByIdDesc(list.map((l) => ({ ...l, id: l.labelId, anonymousIdentityId: 88 })), cursor, size)
+    return ok({ list: page.list, nextCursor: page.nextCursor, hasMore: page.hasMore })
+  }
+  const fpMatch = url.match(/^\/ai\/labels\/(\d+)\/false-positive$/)
+  if (fpMatch && method === 'put') {
+    const err = requireLogin(auth)
+    if (err) return err
+    const l = mockAiLabels.find((x) => x.labelId === Number(fpMatch[1]))
+    if (!l) return fail(10004, '记录不存在')
+    l.isFalsePositive = body.falsePositive
+    return ok(null)
+  }
+  if (url === '/ai/config' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    return ok({ ...mockAiConfig })
+  }
+  if (url === '/ai/config' && method === 'put') {
+    const err = requireLogin(auth)
+    if (err) return err
+    Object.assign(mockAiConfig, body)
+    return ok(null)
+  }
+
+  // ===== 用户管理(3.11.1/3.11.2) =====
+  if (url === '/admin/users' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    let list = mockUsers
+    if (params.phone) list = list.filter((u) => u.phone === params.phone)
+    if (params.status) list = list.filter((u) => u.status === params.status)
+    if (params.role) list = list.filter((u) => u.role === params.role)
+    const pageNum = Math.max(Number(params.page) || 1, 1)
+    const pageSize = Math.min(Number(params.size) || 20, 100)
+    const start = (pageNum - 1) * pageSize
+    return ok({ list: list.slice(start, start + pageSize), total: list.length, page: pageNum, size: pageSize })
+  }
+  const userStatusMatch = url.match(/^\/admin\/users\/(\d+)\/status$/)
+  if (userStatusMatch && method === 'put') {
+    const err = requireLogin(auth)
+    if (err) return err
+    const u = mockUsers.find((x) => x.userId === Number(userStatusMatch[1]))
+    if (!u) return fail(10004, '用户不存在')
+    if (u.role === 'admin') return fail(10003, '不允许处置管理员账号')
+    if (!body.reason) return fail(10001, '处置原因必填')
+    if ((body.status === 'muted' || body.status === 'banned') && body.banDays == null) return fail(10001, '请填写禁言天数')
+    u.status = body.status
+    u.banUntil = body.status === 'muted' || body.status === 'banned' ? iso((body.banDays || 0) * 86400000) : null
+    u.banReason = body.reason
+    return ok({ userId: u.userId, status: u.status, banUntil: u.banUntil })
+  }
+
+  // ===== 参数(3.11.4/3.11.5) =====
+  if (url === '/admin/params' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    return ok({ ...mockParams })
+  }
+  if (url === '/admin/params' && method === 'put') {
+    const err = requireLogin(auth)
+    if (err) return err
+    Object.assign(mockParams, body)
+    return ok(null)
   }
 
   return fail(10004, '资源不存在')
