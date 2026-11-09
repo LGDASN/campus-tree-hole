@@ -21,6 +21,16 @@ export function filterPosts(posts, { emotionTag, keyword, school } = {}) {
   })
 }
 
+// 保序分页:list 已按业务顺序排好(如审核队列按优先级),不做重排;游标 = 上页最后一条的 id
+export function paginateOrdered(list, cursor, size) {
+  const startIdx = cursor == null ? 0 : list.findIndex((x) => x.id === cursor) + 1
+  if (startIdx < 0) return { list: [], nextCursor: null, hasMore: false }
+  const slice = list.slice(startIdx, startIdx + size + 1) // 多取一条判 hasMore
+  const hasMore = slice.length > size
+  const page = slice.slice(0, size)
+  return { list: page, nextCursor: hasMore ? page[page.length - 1].id : null, hasMore }
+}
+
 const SEVERITY = { reject: 3, intercept: 2, replace: 1, log: 0 }
 
 // mock 敏感词检测:与真实引擎同语义 —— 取最严重动作;replace 时返回打码文本

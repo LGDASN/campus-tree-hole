@@ -304,10 +304,15 @@ export async function mockAdapter(config) {
   if (url === '/audit/tasks' && method === 'get') {
     const err = requireLogin(auth)
     if (err) return err
-    let tasks = mockAuditTasks.filter((t) => t.status === (params.status || 'pending'))
-    if (params.source) tasks = tasks.filter((t) => t.source === params.source)
-    if (params.priority) tasks = tasks.filter((t) => t.priority === params.priority)
-    const page = paginateByIdDesc(tasks.map((t) => ({ ...t, id: t.taskId })), cursor, size)
+    // 与真实后端 FIELD() 排序同语义:urgent > high > medium > low,再用保序分页(不得按 id 重排)
+    const RANK = { urgent: 0, high: 1, medium: 2, low: 3 }
+    const ordered = mockAuditTasks
+      .filter((t) => t.status === (params.status || 'pending'))
+      .filter((t) => !params.source || t.source === params.source)
+      .filter((t) => !params.priority || t.priority === params.priority)
+      .sort((a, b) => (RANK[a.priority] ?? 4) - (RANK[b.priority] ?? 4))
+      .map((t) => ({ ...t, id: t.taskId }))
+    const page = paginateOrdered(ordered, cursor, size)
     const list = page.list.map((t) => ({
       taskId: t.taskId, targetType: t.targetType, targetId: t.targetId, source: t.source, priority: t.priority,
       machineScore: t.machineScore, anonymousIdentityId: 88, displayName: t.displayName,

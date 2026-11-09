@@ -17,4 +17,11 @@ describe('mock/adapter 我的评论分页', () => {
     const ids2 = p2.data.list.map((c) => c.commentId)
     expect(ids1.some((id) => ids2.includes(id))).toBe(false) // 翻页不重复
   })
+
+  it('审核队列按优先级排序 urgent > high > medium(评审 Important #1,与 FIELD() 排序同语义)', async () => {
+    const res = await call('get', '/audit/tasks', { params: { status: 'pending' }, headers: AUTH })
+    expect(res.code).toBe(0)
+    const priorities = res.data.list.map((t) => t.priority)
+    expect(priorities).toEqual(['urgent', 'high', 'medium']) // 修复前是 [medium, high, urgent]
+  })
 })
