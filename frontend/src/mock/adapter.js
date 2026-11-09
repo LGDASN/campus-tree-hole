@@ -1,7 +1,7 @@
 // 自定义 axios adapter：按接口文档契约返回 {code, message, data}，只用于开发演示。
 // 真实后端就绪后设 VITE_USE_MOCK=false 即切回（见 request.js）。
-import { db, identityNames, me, schools } from './db'
-import { filterPosts, paginateByIdDesc } from './helpers'
+import { auditReasons, db, identityNames, me, mockAuditTasks, mockOperationLogs, mockWords, schools } from './db'
+import { filterPosts, matchWords, paginateByIdDesc } from './helpers'
 
 const delay = (ms = 120) => new Promise((r) => setTimeout(r, ms))
 const ok = (data) => ({ status: 200, statusText: 'OK', headers: {}, config: {}, data: { code: 0, message: 'success', data } })
@@ -173,12 +173,15 @@ export async function mockAdapter(config) {
     if (err) return err
     const content = (body.content || '').trim()
     if (!content || content.length > 2000) return fail(10001, '正文须为 1-2000 字')
-    if (content.includes('违规')) return fail(10001, '内容包含违规信息，请修改后重试')
-    const pending = content.includes('傻')
+    // 敏感词检测读 mock 词库(/words 管理页改动即时生效,演示热更新闭环)
+    const check = matchWords(content, mockWords)
+    if (check.action === 'reject') return fail(10001, '内容包含违规信息，请修改后重试')
+    const pending = check.action === 'intercept'
+    const displayContent = check.replacedText
     const ttl = body.ttl ?? 86400
     const id = db.nextPostId()
     db.posts.unshift({
-      postId: id, id, displayName: '今晚的橘猫', avatarSeed: `seed-${id}`, content,
+      postId: id, id, displayName: '今晚的橘猫', avatarSeed: `seed-${id}`, content: displayContent,
       images: body.images || [], emotionTag: body.emotionTag || 'none', ipRegion: '江西',
       status: pending ? 'pending' : 'published', likeCount: 0, commentCount: 0, favoriteCount: 0,
       liked: false, favorited: false, destroyAt: ttl === 0 ? null : iso(ttl * 1000), createdAt: iso(0),
@@ -279,15 +282,128 @@ export async function mockAdapter(config) {
       if (!parent || parent.parentId) return fail(10001, '只允许回复一级评论')
     }
     const id = db.nextCommentId()
-    const pending = content.includes('傻')
+    // 敏感词检测读 mock 词库(与发帖同引擎)
+    const check = matchWords(content, mockWords)
+    if (check.action === 'reject') return fail(10001, '内容包含违规信息,请修改后重试')
+    const pending = check.action === 'intercept'
     db.comments.push({
       commentId: id, postId, parentId: body.parentId || null, displayName: '今晚的橘猫', avatarSeed: 'cat-1',
-      content, isAuthor: post.mine, likeCount: 0, status: pending ? 'pending' : 'published', mine: true, createdAt: iso(0),
+      content: check.replacedText, isAuthor: post.mine, likeCount: 0, status: pending ? 'pending' : 'published', mine: true, createdAt: iso(0),
     })
     return ok({ commentId: id, displayName: '今晚的橘猫', status: pending ? 'pending' : 'published', createdAt: iso(0) })
   }
   const commentMatch = url.match(/^\/comments\/(\d+)$/)
   if (commentMatch && method === 'delete') return ok(null)
+
+  // ===== 审核(3.8) =====
+  if (url === '/audit/reasons' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    return ok(auditReasons)
+  }
+  if (url === '/audit/tasks' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    let tasks = mockAuditTasks.filter((t) => t.status === (params.status || 'pending'))
+    if (params.source) tasks = tasks.filter((t) => t.source === params.source)
+    if (params.priority) tasks = tasks.filter((t) => t.priority === params.priority)
+    const page = paginateByIdDesc(tasks.map((t) => ({ ...t, id: t.taskId })), cursor, size)
+    const list = page.list.map((t) => ({
+      taskId: t.taskId, targetType: t.targetType, targetId: t.targetId, source: t.source, priority: t.priority,
+      machineScore: t.machineScore, anonymousIdentityId: 88, displayName: t.displayName,
+      contentPreview: t.contentPreview, imageCount: t.imageCount, reportCount: t.reportCount,
+      reportReasons: t.reportReasons, deadlineAt: t.deadlineAt, createdAt: t.createdAt,
+    }))
+    return ok({ list, nextCursor: page.nextCursor, hasMore: page.hasMore })
+  }
+  const auditMatch = url.match(/^\/audit\/tasks\/(\d+)$/)
+  if (auditMatch && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    const t = mockAuditTasks.find((x) => x.taskId === Number(auditMatch[1]))
+    if (!t) return fail(10004, '任务不存在')
+    return ok({
+      taskId: t.taskId, targetType: t.targetType, targetId: t.targetId, source: t.source, priority: t.priority,
+      status: t.status, anonymousIdentityId: 88, displayName: t.displayName, content: t.content,
+      images: t.images, emotionTag: t.emotionTag, ipRegion: '江西', postStatus: 'published',
+      createdAt: t.createdAt, aiLabel: t.aiLabel, reports: t.reports, previousViolations: t.previousViolations,
+    })
+  }
+  const auditHandleMatch = url.match(/^\/audit\/tasks\/(\d+)\/handle$/)
+  if (auditHandleMatch && method === 'post') {
+    const err = requireLogin(auth)
+    if (err) return err
+    const t = mockAuditTasks.find((x) => x.taskId === Number(auditHandleMatch[1]))
+    if (!t) return fail(10004, '任务不存在')
+    if (t.status === 'done') return fail(20006, '任务已被其他审核员处理')
+    if (!body.reasonCode) return fail(10001, '请选择处置理由')
+    if (body.result === 'ban' && body.banDays == null) return fail(10001, '封号需填写天数')
+    t.status = 'done'
+    return ok({ taskId: t.taskId, postStatus: body.result === 'block' || body.result === 'ban' ? 'blocked' : 'published', notified: true })
+  }
+
+  // ===== 词库(3.9) =====
+  if (url === '/words' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    let list = mockWords
+    if (params.keyword) list = list.filter((w) => w.word.includes(params.keyword))
+    if (params.category) list = list.filter((w) => w.category === params.category)
+    if (params.action) list = list.filter((w) => w.action === params.action)
+    if (params.enabled != null) list = list.filter((w) => String(w.enabled) === String(params.enabled))
+    const pageNum = Math.max(Number(params.page) || 1, 1)
+    const pageSize = Math.min(Number(params.size) || 20, 100)
+    const start = (pageNum - 1) * pageSize
+    return ok({ list: list.slice(start, start + pageSize), total: list.length, page: pageNum, size: pageSize })
+  }
+  if (url === '/words' && method === 'post') {
+    const err = requireLogin(auth)
+    if (err) return err
+    const id = (mockWords[mockWords.length - 1]?.wordId || 0) + 1
+    mockWords.push({ wordId: id, word: body.word, matchType: body.matchType, category: body.category, action: body.action, enabled: body.enabled ?? true, hitCount: 0, remark: body.remark || '', createdAt: iso(0), updatedAt: iso(0) })
+    return ok({ wordId: id, reloaded: true, reloadCostMs: 1 })
+  }
+  const wordMatch = url.match(/^\/words\/(\d+)$/)
+  if (wordMatch && method === 'put') {
+    const w = mockWords.find((x) => x.wordId === Number(wordMatch[1]))
+    if (!w) return fail(10004, '词条不存在')
+    Object.assign(w, body)
+    return ok({ wordId: w.wordId, reloaded: true, reloadCostMs: 1 })
+  }
+  if (wordMatch && method === 'delete') {
+    const idx = mockWords.findIndex((x) => x.wordId === Number(wordMatch[1]))
+    if (idx < 0) return fail(10004, '词条不存在')
+    mockWords.splice(idx, 1)
+    return ok({ reloaded: true })
+  }
+  if (url === '/words/test' && method === 'post') {
+    const err = requireLogin(auth)
+    if (err) return err
+    const text = (body.text || '').trim()
+    if (!text || text.length > 2000) return fail(10001, '文本须为 1-2000 字')
+    const r = matchWords(text, mockWords)
+    return ok({
+      normalizedText: text,
+      matched: r.action !== null,
+      finalAction: r.action,
+      costMs: 0,
+      matches: r.matches.map((m, i) => ({ word: m.word, category: m.category, action: m.action, start: i, end: i + m.word.length, matchedForm: m.word })),
+    })
+  }
+
+  // ===== 操作日志(3.11.3,只读) =====
+  if (url === '/admin/operation-logs' && method === 'get') {
+    const err = requireLogin(auth)
+    if (err) return err
+    let list = mockOperationLogs
+    if (params.action) list = list.filter((l) => l.action === params.action)
+    if (params.targetType) list = list.filter((l) => l.targetType === params.targetType)
+    if (params.targetId) list = list.filter((l) => String(l.targetId) === String(params.targetId))
+    const pageNum = Math.max(Number(params.page) || 1, 1)
+    const pageSize = Math.min(Number(params.size) || 20, 100)
+    const start = (pageNum - 1) * pageSize
+    return ok({ list: list.slice(start, start + pageSize), total: list.length, page: pageNum, size: pageSize })
+  }
 
   return fail(10004, '资源不存在')
 }

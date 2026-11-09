@@ -20,3 +20,23 @@ export function filterPosts(posts, { emotionTag, keyword, school } = {}) {
     return true
   })
 }
+
+const SEVERITY = { reject: 3, intercept: 2, replace: 1, log: 0 }
+
+// mock 敏感词检测:与真实引擎同语义 —— 取最严重动作;replace 时返回打码文本
+export function matchWords(text, words) {
+  const hits = words.filter(
+    (w) => w.enabled !== false && (text.includes(w.word) || (w.matchType === 'exact' && text === w.word)),
+  )
+  if (!hits.length) return { action: null, matches: [], replacedText: text }
+  const worst = hits.reduce((a, b) => (SEVERITY[b.action] > SEVERITY[a.action] ? b : a), hits[0])
+  let replacedText = text
+  for (const h of hits) {
+    if (h.action === 'replace') replacedText = replacedText.split(h.word).join('*'.repeat(h.word.length))
+  }
+  return {
+    action: worst.action,
+    matches: hits.map((h) => ({ word: h.word, category: h.category, action: h.action })),
+    replacedText,
+  }
+}

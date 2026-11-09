@@ -87,3 +87,36 @@ export const db = {
 }
 
 export const identityNames = ['云端的鲸鱼', '深夜的纸飞机', '慢半拍的闹钟', '窗边的绿萝', '发呆的日历']
+
+// ==================== 审核台与词库(阶段四) ====================
+
+export const auditReasons = [
+  { code: 'abuse', name: '包含人身攻击/辱骂内容' },
+  { code: 'bullying', name: '包含网络霸凌/骚扰内容' },
+  { code: 'porn', name: '包含色情低俗内容' },
+  { code: 'ad', name: '包含广告营销内容' },
+  { code: 'rumor', name: '包含虚假信息/谣言' },
+  { code: 'privacy', name: '泄露他人隐私信息' },
+  { code: 'politics', name: '包含违法违规内容' },
+  { code: 'pointing', name: '包含指向特定个人的点名/挂人信息' },
+  { code: 'other', name: '其他(请补充说明)' },
+]
+
+// mock 词库:发帖/评论检测与 /words 管理页共用这一份 —— 管理页改动立刻影响发布行为(热更新闭环演示)
+export const mockWords = [
+  { wordId: 1, word: '傻子', matchType: 'contains', category: 'abuse', action: 'log', enabled: true, hitCount: 3, remark: '轻度辱骂,先观察', createdAt: iso(-86400000), updatedAt: iso(-86400000) },
+  { wordId: 2, word: '废物', matchType: 'contains', category: 'abuse', action: 'intercept', enabled: true, hitCount: 12, remark: '人身攻击,拦截待审', createdAt: iso(-86400000), updatedAt: iso(-86400000) },
+  { wordId: 3, word: '约炮', matchType: 'contains', category: 'porn', action: 'reject', enabled: true, hitCount: 5, remark: '明显违规,直接拒绝', createdAt: iso(-86400000), updatedAt: iso(-86400000) },
+  { wordId: 4, word: '加微信', matchType: 'contains', category: 'ad', action: 'replace', enabled: true, hitCount: 8, remark: '引流话术', createdAt: iso(-86400000), updatedAt: iso(-86400000) },
+]
+
+export const mockAuditTasks = [
+  { taskId: 501, targetType: 'post', targetId: 210, source: 'word', priority: 'urgent', machineScore: null, status: 'pending', deadlineAt: iso(-10 * 60000), reportCount: 0, reportReasons: [], createdAt: iso(-30 * 60000), displayName: '今晚的橘猫', contentPreview: '考试周求组队复习(含拦截词演示)', imageCount: 0, content: '考试周求组队复习,感觉自己好废物', images: [], emotionTag: 'anxious', aiLabel: null, reports: [], previousViolations: 1 },
+  { taskId: 502, targetType: 'post', targetId: 208, source: 'report', priority: 'high', machineScore: null, status: 'pending', deadlineAt: iso(15 * 60000), reportCount: 3, reportReasons: ['bullying', 'abuse'], createdAt: iso(-2 * 3600000), displayName: '清晨的慢车', contentPreview: '表白墙的这位同学,我也喜欢你很久了', imageCount: 0, content: '表白墙的这位同学,我也喜欢你很久了', images: [], emotionTag: 'confess', aiLabel: null, reports: [{ reportId: 301, reasonCode: 'bullying', reasonName: '网络霸凌/骚扰', reasonDetail: '评论区持续攻击', evidenceUrls: [], createdAt: iso(-2 * 3600000) }], previousViolations: 0 },
+  { taskId: 503, targetType: 'comment', targetId: 608, source: 'ai', priority: 'medium', machineScore: 0.87, status: 'pending', deadlineAt: null, reportCount: 0, reportReasons: [], createdAt: iso(-5 * 3600000), displayName: '打盹的台灯', contentPreview: '我的评论示例(带帖子摘要)', imageCount: 0, content: '我的评论示例(带帖子摘要)', images: [], emotionTag: 'none', aiLabel: { riskScore: 0.87, labels: [{ label: 'negative_emotion', score: 0.87 }], isFalsePositive: false }, reports: [], previousViolations: 0 },
+]
+
+export const mockOperationLogs = [
+  { logId: 8001, operatorId: 2, operatorRole: 'auditor', action: 'BLOCK_POST', targetType: 'post', targetId: 1008, reason: '包含人身攻击内容', beforeSnapshot: { status: 'published' }, afterSnapshot: { status: 'blocked' }, createdAt: iso(-1 * 3600000) },
+  { logId: 8002, operatorId: 1, operatorRole: 'admin', action: 'EDIT_WORD', targetType: 'word', targetId: 2, reason: '误伤较多,降级为 log', beforeSnapshot: { action: 'intercept' }, afterSnapshot: { action: 'log' }, createdAt: iso(-3 * 3600000) },
+]
