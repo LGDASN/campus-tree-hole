@@ -34,6 +34,18 @@ const routes = [
         meta: { title: '隐私设置', requiresAuth: true },
       },
       {
+        path: 'notifications',
+        name: 'Notifications',
+        component: () => import('@/views/user/NotificationsView.vue'),
+        meta: { title: '通知中心', requiresAuth: true },
+      },
+      {
+        path: 'my-reports',
+        name: 'MyReports',
+        component: () => import('@/views/report/MyReports.vue'),
+        meta: { title: '我的举报', requiresAuth: true },
+      },
+      {
         path: 'my-posts',
         name: 'MyPosts',
         component: () => import('@/views/user/MyPosts.vue'),

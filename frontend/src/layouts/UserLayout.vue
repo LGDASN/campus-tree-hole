@@ -20,6 +20,11 @@
       <div class="top-right">
         <ThemeSwitcher />
         <template v-if="userStore.isLoggedIn">
+          <router-link to="/notifications" class="bell tap-target" title="通知">
+            <el-badge :value="notificationStore.unreadCount" :hidden="notificationStore.unreadCount === 0" :max="99">
+              <el-icon :size="18"><Bell /></el-icon>
+            </el-badge>
+          </router-link>
           <button class="avatar tap-target" type="button" title="我的" @click="router.push('/profile')">
             {{ avatarChar }}
           </button>
@@ -85,16 +90,26 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { HomeFilled, User, Search, MoreFilled, Setting } from '@element-plus/icons-vue'
+import { HomeFilled, User, Search, MoreFilled, Setting, Bell } from '@element-plus/icons-vue'
 import { logout as logoutApi } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
+import { useNotificationStore } from '@/stores/notification'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const notificationStore = useNotificationStore()
+
+// 登录后拉取未读数(契约 3.7.2:轻量接口,角标用);路由切换时校准
+onMounted(() => {
+  if (userStore.isLoggedIn) notificationStore.fetchUnread()
+})
+router.afterEach(() => {
+  if (userStore.isLoggedIn) notificationStore.fetchUnread()
+})
 
 const avatarChar = computed(() => (userStore.school || '我').slice(0, 1))
 
@@ -220,6 +235,18 @@ async function handleLogout() {
   color: var(--text-2);
   cursor: pointer;
   transition: color 0.2s ease, background-color 0.2s ease;
+}
+
+.bell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+  transition: color 0.2s ease;
+}
+
+.bell:hover {
+  color: var(--accent);
 }
 
 .more-btn:hover {
