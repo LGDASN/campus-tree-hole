@@ -1,24 +1,220 @@
 <template>
-  <div class="admin-page">
-    <h3>用户管理</h3>
-    <div class="empty-panel">
-      <el-empty description="用户管理骨架已就位：用户列表 + 禁言/封禁/解禁，阶段五接入 /admin/users" />
+  <div class="user-manage">
+    <div class="toolbar">
+      <el-input v-model.trim="filters.phone" placeholder="手机号(精确)" clearable class="toolbar-item" style="width: 160px" @keyup.enter="reload" @clear="reload" />
+      <el-select v-model="filters.status" class="toolbar-item" style="width: 120px" @change="reload">
+        <el-option value="" label="全部状态" />
+        <el-option value="normal" label="正常" />
+        <el-option value="muted" label="禁言" />
+        <el-option value="limited" label="限流" />
+        <el-option value="banned" label="封禁" />
+      </el-select>
+      <el-select v-model="filters.role" class="toolbar-item" style="width: 110px" @change="reload">
+        <el-option value="" label="全部角色" />
+        <el-option value="user" label="用户" />
+        <el-option value="auditor" label="审核员" />
+        <el-option value="admin" label="管理员" />
+      </el-select>
     </div>
+
+    <el-table v-loading="loading" :data="list" class="user-table">
+      <el-table-column prop="userId" label="ID" width="70" />
+      <el-table-column prop="phone" label="手机号" width="120">
+        <!-- 契约 3.11.1:后端已脱敏,前端直接展示,不做二次处理 -->
+      </el-table-column>
+      <el-table-column prop="school" label="学校" min-width="110" />
+      <el-table-column label="角色" width="90">
+        <template #default="{ row }">{{ roleNames[row.role] || row.role }}</template>
+      </el-table-column>
+      <el-table-column label="状态" width="90">
+        <template #default="{ row }">
+          <el-tag size="small" :type="statusTagTypes[row.status] || 'info'">{{ statusNames[row.status] || row.status }}</el-tag>
+        </template>
+      </el-table-column>
+      <el-table-column label="禁言至" width="170">
+        <template #default="{ row }">{{ row.banUntil ? formatDateTime(row.banUntil) : '-' }}</template>
+      </el-table-column>
+      <el-table-column prop="banReason" label="处罚原因" min-width="120" show-overflow-tooltip />
+      <el-table-column prop="postCount" label="发帖" width="70" />
+      <el-table-column prop="violationCount" label="违规" width="70" />
+      <el-table-column label="操作" width="90" fixed="right">
+        <template #default="{ row }">
+          <el-button text size="small" type="primary" :disabled="row.role === 'admin'" @click="openDialog(row)">处置</el-button>
+        </template>
+      </el-table-column>
+    </el-table>
+
+    <el-pagination
+      class="pagination"
+      layout="total, prev, pager, next, sizes"
+      :total="total"
+      v-model:current-page="page"
+      v-model:page-size="size"
+      :page-sizes="[10, 20, 50]"
+      @current-change="load"
+      @size-change="reload"
+    />
+
+    <el-dialog v-model="dialogVisible" title="处置用户" width="440px">
+      <template v-if="current">
+        <p class="dialog-user">用户 #{{ current.userId }}({{ current.phone }})</p>
+        <el-radio-group v-model="form.status" class="result-group">
+          <el-radio-button value="normal">恢复正常</el-radio-button>
+          <el-radio-button value="muted">禁言</el-radio-button>
+          <el-radio-button value="limited">限流</el-radio-button>
+          <el-radio-button value="banned">封禁</el-radio-button>
+        </el-radio-group>
+
+        <div v-if="form.status === 'muted' || form.status === 'banned'" class="ban-days">
+          <span class="field-label">天数(0 = 永久)</span>
+          <el-input-number v-model="form.banDays" :min="0" :max="365" />
+        </div>
+
+        <div class="field">
+          <span class="field-label">处置原因(必填,会告知用户并记入操作日志)</span>
+          <el-input v-model.trim="form.reason" type="textarea" :rows="2" maxlength="500" placeholder="必填" />
+        </div>
+      </template>
+      <template #footer>
+        <el-button @click="dialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submit">确认处置</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
-<style scoped>
-.empty-panel {
-  background: var(--surface);
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  backdrop-filter: blur(var(--glass-blur));
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 8px;
-  margin-top: 4px;
+<script setup>
+import { onMounted, reactive, ref } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { getAdminUsers, updateUserStatus } from '@/api/admin'
+import { formatDateTime } from '@/utils/datetime'
+
+const roleNames = { user: '用户', auditor: '审核员', admin: '管理员' }
+const statusNames = { normal: '正常', muted: '禁言', limited: '限流', banned: '封禁' }
+const statusTagTypes = { normal: 'success', muted: 'warning', limited: 'primary', banned: 'danger' }
+
+const list = ref([])
+const total = ref(0)
+const page = ref(1)
+const size = ref(20)
+const loading = ref(false)
+const filters = reactive({ phone: '', status: '', role: '' })
+
+async function load() {
+  loading.value = true
+  try {
+    const d = await getAdminUsers({
+      phone: filters.phone || undefined,
+      status: filters.status || undefined,
+      role: filters.role || undefined,
+      page: page.value,
+      size: size.value,
+    })
+    list.value = d.list
+    total.value = d.total
+  } finally {
+    loading.value = false
+  }
 }
 
-.empty-panel :deep(.el-empty__description p) {
-  color: var(--text-3);
+async function reload() {
+  page.value = 1
+  await load()
+}
+
+// —— 处置(契约 3.11.2:muted/banned 必填天数;reason 必填;二次确认) ——
+const dialogVisible = ref(false)
+const current = ref(null)
+const submitting = ref(false)
+const form = reactive({ status: 'muted', banDays: 7, reason: '' })
+
+function openDialog(row) {
+  current.value = row
+  Object.assign(form, { status: 'muted', banDays: 7, reason: '' })
+  dialogVisible.value = true
+}
+
+async function submit() {
+  if (!form.reason.trim()) {
+    ElMessage.warning('处置原因必填')
+    return
+  }
+  if ((form.status === 'muted' || form.status === 'banned') && (form.banDays == null || form.banDays < 0)) {
+    ElMessage.warning('请填写天数(0 = 永久)')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `确认将用户 #${current.value.userId} 处置为「${statusNames[form.status]}」？该操作会告知用户并记入操作日志。`,
+      '二次确认',
+      { type: 'warning', confirmButtonText: '确认', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  submitting.value = true
+  try {
+    // 10003(处置管理员)由 request 层 toast;后端已兜底,前端同时禁用了管理员行按钮
+    await updateUserStatus(current.value.userId, {
+      status: form.status,
+      banDays: form.status === 'muted' || form.status === 'banned' ? form.banDays : undefined,
+      reason: form.reason.trim(),
+    })
+    ElMessage.success('处置完成')
+    dialogVisible.value = false
+    await load()
+  } finally {
+    submitting.value = false
+  }
+}
+
+onMounted(load)
+</script>
+
+<style scoped>
+.toolbar {
+  display: flex;
+  gap: 10px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+
+.user-table {
+  background: var(--surface);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+
+.pagination {
+  margin-top: 14px;
+  justify-content: flex-end;
+}
+
+.dialog-user {
+  margin: 0 0 12px;
+  font-size: 14px;
+  color: var(--text-1);
+}
+
+.result-group {
+  margin-bottom: 14px;
+}
+
+.ban-days {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 12px;
+}
+
+.field {
+  margin-top: 12px;
+}
+
+.field-label {
+  display: block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--text-2);
 }
 </style>
