@@ -64,7 +64,7 @@
           >
             ⭐ {{ post.favoriteCount }}
           </button>
-          <button class="action-btn tap-target" type="button" disabled title="举报功能阶段五接入">
+          <button class="action-btn tap-target" type="button" @click="reportVisible = true">
             🚩 举报
           </button>
         </div>
@@ -76,6 +76,9 @@
         </div>
 
         <CommentList :post-id="post.postId" />
+
+        <!-- 举报(契约 3.6.2):高危理由视觉提示、self_harm 危机干预 -->
+        <ReportDialog v-model="reportVisible" target-type="post" :target-id="post.postId" />
       </template>
     </div>
   </div>
@@ -92,6 +95,7 @@ import { assetUrl } from '@/utils/assetUrl'
 import { emotionTags, labelOf } from '@/stores/dict'
 import CommentList from '@/components/CommentList.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import ReportDialog from '@/components/ReportDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -102,6 +106,7 @@ const loading = ref(true)
 const destroyed = ref(false)
 const loadFailed = ref(false)
 const acting = ref(false)
+const reportVisible = ref(false)
 
 const emotionLabel = computed(() => {
   if (!post.value) return ''

@@ -5,7 +5,7 @@
       <button class="remove-btn tap-target" type="button" title="移除" @click="removeAt(i)">×</button>
     </div>
     <el-upload
-      v-if="modelValue.length < 9"
+      v-if="modelValue.length < max"
       class="upload-add-wrap"
       :show-file-list="false"
       :auto-upload="false"
@@ -15,7 +15,7 @@
     >
       <div class="upload-item upload-add">{{ uploading ? '上传中…' : '+' }}</div>
     </el-upload>
-    <p class="upload-hint">最多 9 张，单张不超过 10MB，仅支持 JPEG / PNG / GIF；上传后将自动移除照片位置信息</p>
+    <p class="upload-hint">最多 {{ max }} 张，单张不超过 10MB，仅支持 JPEG / PNG / GIF；上传后将自动移除照片位置信息</p>
   </div>
 </template>
 
@@ -28,6 +28,7 @@ import { assetUrl } from '@/utils/assetUrl'
 
 const props = defineProps({
   modelValue: { type: Array, default: () => [] }, // [{url, thumbUrl, ...}]（接口文档 3.2.1 响应）
+  max: { type: Number, default: 9 }, // 证据上传等场景限 3 张（契约 3.6.2 evidenceUrls ≤3）
 })
 const emit = defineEmits(['update:modelValue'])
 
@@ -39,8 +40,8 @@ async function handleChange(file) {
     ElMessage.warning(check.message)
     return
   }
-  if (props.modelValue.length >= 9) {
-    ElMessage.warning('最多上传 9 张图片')
+  if (props.modelValue.length >= props.max) {
+    ElMessage.warning(`最多上传 ${props.max} 张图片`)
     return
   }
   uploading.value = true
