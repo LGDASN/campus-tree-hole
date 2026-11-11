@@ -4,6 +4,7 @@
     title="举报"
     width="440px"
     @update:model-value="(v) => emit('update:modelValue', v)"
+    @closed="resetState"
   >
     <template v-if="!crisis">
       <ReportReasonPicker v-model="reasonCode" />
@@ -65,11 +66,17 @@ const evidenceUrls = ref([])
 const submitting = ref(false)
 const crisis = ref(false)
 
-function closeAll() {
+// 任何关闭路径(X/ESC/遮罩/取消/提交/危机卡)都会触发 el-dialog 的 @closed,
+// 统一重置:防止危机卡"卡死"下次打开、防止上一目标的选择与证据被带到下一目标(评审 Important #1)
+function resetState() {
   crisis.value = false
   reasonCode.value = ''
   reasonDetail.value = ''
   evidenceUrls.value = []
+}
+
+function closeAll() {
+  resetState()
   emit('update:modelValue', false)
 }
 
