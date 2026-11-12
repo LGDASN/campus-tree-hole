@@ -12,6 +12,8 @@
           <div class="card-head">
             <el-tag :type="priorityMeta(detail.priority).type" size="small">{{ priorityMeta(detail.priority).label }}</el-tag>
             <span class="card-title">{{ detail.displayName }}</span>
+            <!-- 阶段四 deferred 收口:渲染情绪标签(后端 AuditPostVO.emotionTag,与 PostDetail 同语义) -->
+            <el-tag v-if="emotionLabel" size="small" round class="emotion-tag">{{ emotionLabel }}</el-tag>
             <span class="card-sub">{{ detail.targetType === 'post' ? '帖子' : '评论' }} #{{ detail.targetId }}</span>
             <span class="card-sub" v-if="detail.ipRegion">{{ detail.ipRegion }}</span>
             <span class="card-sub">{{ detail.createdAt ? timeAgo(detail.createdAt) : '' }}</span>
@@ -98,13 +100,14 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getAuditReasons, getAuditTaskDetail, handleAuditTask } from '@/api/audit'
 import { buildHandleRequest, priorityMeta } from '@/utils/auditUtils'
 import { assetUrl } from '@/utils/assetUrl'
 import { timeAgo } from '@/utils/timeAgo'
+import { emotionTags, labelOf } from '@/stores/dict'
 
 const route = useRoute()
 const router = useRouter()
@@ -115,6 +118,12 @@ const loadFailed = ref(false)
 const reasons = ref([])
 const form = ref({ result: 'pass', reasonCode: '', reasonDetail: '', banDays: 1 })
 const submitting = ref(false)
+
+// 阶段四 deferred 收口:情绪标签(后端扁平返回 emotionTag;'none' 与缺失均不渲染)
+const emotionLabel = computed(() => {
+  if (!detail.value || !detail.value.emotionTag || detail.value.emotionTag === 'none') return ''
+  return labelOf(emotionTags, detail.value.emotionTag)
+})
 
 async function load() {
   loading.value = true
@@ -185,6 +194,13 @@ onMounted(load)
   font-size: 15px;
   font-weight: 600;
   color: var(--text-1);
+}
+
+.emotion-tag {
+  --el-tag-bg-color: var(--tag-bg);
+  --el-tag-border-color: transparent;
+  --el-tag-text-color: var(--accent);
+  border-radius: 999px;
 }
 
 .card-sub {
