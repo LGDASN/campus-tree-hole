@@ -118,6 +118,11 @@ async function load() {
 }
 
 async function reload() {
+  // 阶段六 minor ⑥:11 位手机号前置校验,非法输入不发请求
+  if (filters.phone && !/^1\d{10}$/.test(filters.phone)) {
+    ElMessage.warning('手机号需为 11 位数字')
+    return
+  }
   page.value = 1
   await load()
 }
