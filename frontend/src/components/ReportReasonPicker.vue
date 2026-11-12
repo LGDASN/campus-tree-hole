@@ -1,15 +1,21 @@
 <template>
-  <div class="reason-picker">
-    <button
-      v-for="r in reasons"
-      :key="r.code"
-      type="button"
-      class="reason-option tap-target"
-      :class="{ active: modelValue === r.code, urgent: priorityMeta(r.priority).type === 'danger' }"
-      @click="emit('update:modelValue', r.code)"
-    >
-      {{ r.name }}
-    </button>
+  <div class="reason-picker" v-loading="loading">
+    <!-- 阶段六 minor ⑧:理由加载失败可重试(照 CommentList 同款模式) -->
+    <div v-if="loadFailed" class="picker-failed">
+      <el-button class="tap-target" text type="primary" @click="load">加载失败，点击重试</el-button>
+    </div>
+    <template v-else>
+      <button
+        v-for="r in reasons"
+        :key="r.code"
+        type="button"
+        class="reason-option tap-target"
+        :class="{ active: modelValue === r.code, urgent: priorityMeta(r.priority).type === 'danger' }"
+        @click="emit('update:modelValue', r.code)"
+      >
+        {{ r.name }}
+      </button>
+    </template>
   </div>
 </template>
 
@@ -25,9 +31,23 @@ defineProps({
 const emit = defineEmits(['update:modelValue'])
 
 const reasons = ref([])
-onMounted(async () => {
-  reasons.value = await getReportReasons()
-})
+const loading = ref(true)
+const loadFailed = ref(false)
+
+async function load() {
+  loading.value = true
+  loadFailed.value = false
+  try {
+    reasons.value = await getReportReasons()
+  } catch {
+    // request 层已 toast;此处给重试入口
+    loadFailed.value = true
+  } finally {
+    loading.value = false
+  }
+}
+
+onMounted(load)
 </script>
 
 <style scoped>
@@ -35,6 +55,13 @@ onMounted(async () => {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
+  min-height: 44px;
+}
+
+.picker-failed {
+  width: 100%;
+  text-align: center;
+  padding: 8px 0;
 }
 
 .reason-option {
