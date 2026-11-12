@@ -436,7 +436,10 @@ export async function mockAdapter(config) {
       status: 'pending', handleResult: null, handledAt: null, createdAt: iso(0), mine: true,
     })
     const data = { reportId: id, status: 'pending', merged }
-    if (body.reasonCode === 'self_harm') data.crisisIntervention = true // 危机干预:不限制内容
+    if (body.reasonCode === 'self_harm') {
+      data.crisisIntervention = true // 危机干预:不限制内容
+      data.helpText = '如果你或身边的人正面临心理危机，可拨打全国心理援助热线 12356，或联系学校心理中心。我们不会限制这条内容，只希望你能得到帮助。' // 阶段六 minor ⑨:与真实后端契约对齐
+    }
     return ok(data)
   }
   if (url === '/reports/mine' && method === 'get') {

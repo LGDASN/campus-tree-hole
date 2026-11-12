@@ -24,4 +24,12 @@ describe('mock/adapter 我的评论分页', () => {
     const priorities = res.data.list.map((t) => t.priority)
     expect(priorities).toEqual(['urgent', 'high', 'medium']) // 修复前是 [medium, high, urgent]
   })
+
+  it('self_harm 举报返回 crisisIntervention + helpText(契约 3.6.2,阶段六 minor ⑨)', async () => {
+    const res = await call('post', '/reports', { data: { targetType: 'post', targetId: 1, reasonCode: 'self_harm' }, headers: AUTH })
+    expect(res.code).toBe(0)
+    expect(res.data.crisisIntervention).toBe(true)
+    expect(typeof res.data.helpText).toBe('string')
+    expect(res.data.helpText.length).toBeGreaterThan(0)
+  })
 })

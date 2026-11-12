@@ -10,7 +10,7 @@
       <ReportReasonPicker v-model="reasonCode" />
 
       <div v-if="reasonCode === 'self_harm'" class="crisis-hint">
-        {{ CRISIS_TEXT }}
+        {{ crisisText }}
       </div>
 
       <div class="field">
@@ -28,7 +28,7 @@
       <!-- 危机干预(契约 3.6.2:self_harm 不限制内容,展示援助资源) -->
       <div class="crisis-card">
         <p class="crisis-title">我们注意到你选择了「自伤/自杀倾向」</p>
-        <p class="crisis-text">{{ CRISIS_TEXT }}</p>
+        <p class="crisis-text">{{ crisisText }}</p>
         <p class="crisis-note">这条内容不会被限制展示。如果你正处于危机中,请立即联系身边可信任的人或拨打援助热线。</p>
       </div>
     </template>
@@ -59,6 +59,9 @@ const emit = defineEmits(['update:modelValue', 'submitted'])
 
 const CRISIS_TEXT =
   '如果你或身边的人正面临心理危机，可拨打全国心理援助热线 12356，或联系学校心理中心。我们不会限制这条内容，只希望你能得到帮助。'
+
+// 阶段六 minor ⑨:热线文案以服务端 helpText 为准,缺失时回退前端兜底
+const crisisText = ref(CRISIS_TEXT)
 
 const reasonCode = ref('')
 const reasonDetail = ref('')
@@ -95,7 +98,8 @@ async function submit() {
       evidenceUrls: evidenceUrls.value.map((i) => i.url),
     })
     if (res.crisisIntervention) {
-      crisis.value = true // 危机干预:展示援助资源,不限制内容
+      crisisText.value = res.helpText || CRISIS_TEXT // 危机干预:展示援助资源,不限制内容
+      crisis.value = true
     } else {
       ElMessage.success(res.merged ? '举报已受理(与他人举报合并处理)' : '举报已受理')
       closeAll()
