@@ -52,6 +52,7 @@ import { ElMessage } from 'element-plus'
 import { getAiLabels, markAiFalsePositive } from '@/api/ai'
 import { useCursorList } from '@/composables/useCursorList'
 import { timeAgo } from '@/utils/timeAgo'
+import { parseScore } from '@/utils/parseScore'
 import EmptyState from '@/components/EmptyState.vue'
 
 // 契约 3.10.1:零身份字段(只给 anonymousIdentityId + 昵称),误判标记可取消(3.10.2)
@@ -62,8 +63,9 @@ const onlyFalsePositive = ref(false)
 const feed = useCursorList(
   ({ cursor, size }) =>
     getAiLabels({
-      minScore: minScore.value !== '' ? Number(minScore.value) : undefined,
-      maxScore: maxScore.value !== '' ? Number(maxScore.value) : undefined,
+      // 阶段六 minor ⑦:非法输入映射为 undefined(不过滤),NaN 永不上行
+      minScore: parseScore(minScore.value) ?? undefined,
+      maxScore: parseScore(maxScore.value) ?? undefined,
       falsePositive: onlyFalsePositive.value ? true : undefined,
       cursor,
       size,
@@ -72,6 +74,16 @@ const feed = useCursorList(
 )
 
 async function reload() {
+  const min = parseScore(minScore.value)
+  const max = parseScore(maxScore.value)
+  if (min === null || max === null) {
+    ElMessage.warning('分数需为 0-1 之间的数字')
+    return
+  }
+  if (min != null && max != null && min > max) {
+    ElMessage.warning('最低分不能大于最高分')
+    return
+  }
   await feed.reset()
 }
 
