@@ -141,4 +141,27 @@ async function handleLogout() {
   padding: 20px 24px;
   overflow: auto;
 }
+
+/* ===== 移动端回退(阶段六 2.2,NFR-U-002):≤900px 侧栏折叠为顶部横向菜单条 =====
+   固定 200px 侧栏在 375px 下只剩 175px 内容区,表格不可用;照 UserLayout 同款思路 */
+@media (max-width: 900px) {
+  .admin-layout {
+    flex-direction: column;
+  }
+
+  .admin-aside {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .admin-menu {
+    display: flex;
+    overflow-x: auto;
+  }
+
+  .admin-content {
+    padding: 12px;
+  }
+}
 </style>

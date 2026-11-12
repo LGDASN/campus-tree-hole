@@ -59,3 +59,19 @@ a {
   font-weight: 600;
   color: var(--text-1);
 }
+
+/* ===== 移动端全局规则(阶段六 2.2,NFR-U-002) ===== */
+@media (max-width: 600px) {
+  /* 弹窗窄屏 92% 宽:EP 以行内 --el-dialog-width 定宽,须 !important 覆盖 */
+  .el-dialog {
+    --el-dialog-width: 92% !important;
+  }
+
+  /* 分页组件窄屏换行(管理端 layout="total, prev, pager, next, sizes") */
+  .el-pagination {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 8px;
+    padding: 0;
+  }
+}

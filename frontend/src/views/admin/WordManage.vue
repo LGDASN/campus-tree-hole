@@ -252,6 +252,7 @@ onMounted(load)
   display: flex;
   gap: 10px;
   margin-bottom: 14px;
+  flex-wrap: wrap; /* 阶段六 2.2:375px 下三个筛选+输入+按钮不溢出 */
 }
 
 .word-table {

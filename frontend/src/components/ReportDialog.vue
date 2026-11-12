@@ -3,6 +3,7 @@
     :model-value="modelValue"
     title="举报"
     width="440px"
+    append-to-body
     @update:model-value="(v) => emit('update:modelValue', v)"
     @closed="resetState"
   >
