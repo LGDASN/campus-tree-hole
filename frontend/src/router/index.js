@@ -27,6 +27,42 @@ const routes = [
         component: () => import('@/views/user/Profile.vue'),
         meta: { title: '个人中心', requiresAuth: true },
       },
+      {
+        path: 'settings',
+        name: 'Settings',
+        component: () => import('@/views/user/Settings.vue'),
+        meta: { title: '隐私设置', requiresAuth: true },
+      },
+      {
+        path: 'notifications',
+        name: 'Notifications',
+        component: () => import('@/views/user/NotificationsView.vue'),
+        meta: { title: '通知中心', requiresAuth: true },
+      },
+      {
+        path: 'my-reports',
+        name: 'MyReports',
+        component: () => import('@/views/report/MyReports.vue'),
+        meta: { title: '我的举报', requiresAuth: true },
+      },
+      {
+        path: 'my-posts',
+        name: 'MyPosts',
+        component: () => import('@/views/user/MyPosts.vue'),
+        meta: { title: '我的树洞', requiresAuth: true },
+      },
+      {
+        path: 'my-comments',
+        name: 'MyComments',
+        component: () => import('@/views/user/MyComments.vue'),
+        meta: { title: '我的评论', requiresAuth: true },
+      },
+      {
+        path: 'my-favorites',
+        name: 'MyFavorites',
+        component: () => import('@/views/user/MyFavorites.vue'),
+        meta: { title: '我的收藏', requiresAuth: true },
+      },
     ],
   },
   { path: '/login', name: 'Login', component: () => import('@/views/auth/Login.vue'), meta: { title: '登录' } },
@@ -50,6 +86,12 @@ const routes = [
         meta: { title: '任务处置', requiresAuth: true, roles: ['auditor', 'admin'] },
       },
       {
+        path: 'ai-labels',
+        name: 'AiLabels',
+        component: () => import('@/views/admin/AiLabels.vue'),
+        meta: { title: 'AI 识别结果', requiresAuth: true, roles: ['auditor', 'admin'] },
+      },
+      {
         path: 'words',
         name: 'WordManage',
         component: () => import('@/views/admin/WordManage.vue'),
@@ -60,6 +102,12 @@ const routes = [
         name: 'UserManage',
         component: () => import('@/views/admin/UserManage.vue'),
         meta: { title: '用户管理', requiresAuth: true, roles: ['admin'] },
+      },
+      {
+        path: 'schools',
+        name: 'SchoolManage',
+        component: () => import('@/views/admin/SchoolManage.vue'),
+        meta: { title: '学校管理', requiresAuth: true, roles: ['admin'] },
       },
       {
         path: 'logs',

@@ -5,7 +5,13 @@
         <router-link to="/home" class="logo tap-target">校园树洞</router-link>
       </div>
       <div class="top-search">
-        <el-input placeholder="搜索树洞（搜索功能阶段三接入）" clearable class="search-input">
+        <el-input
+          v-model="searchText"
+          placeholder="搜索树洞，回车搜索"
+          clearable
+          class="search-input"
+          @keyup.enter="doSearch"
+        >
           <template #prefix>
             <el-icon><Search /></el-icon>
           </template>
@@ -14,6 +20,11 @@
       <div class="top-right">
         <ThemeSwitcher />
         <template v-if="userStore.isLoggedIn">
+          <router-link to="/notifications" class="bell tap-target" title="通知">
+            <el-badge :value="notificationStore.unreadCount" :hidden="notificationStore.unreadCount === 0" :max="99">
+              <el-icon :size="18"><Bell /></el-icon>
+            </el-badge>
+          </router-link>
           <button class="avatar tap-target" type="button" title="我的" @click="router.push('/profile')">
             {{ avatarChar }}
           </button>
@@ -53,6 +64,14 @@
             <el-icon :size="17"><User /></el-icon>
             <span>我的</span>
           </router-link>
+          <router-link
+            to="/settings"
+            class="nav-item tap-target"
+            :class="{ active: route.path === '/settings' }"
+          >
+            <el-icon :size="17"><Setting /></el-icon>
+            <span>隐私设置</span>
+          </router-link>
         </nav>
         <div class="side-divider"></div>
         <div class="freq-section">
@@ -71,18 +90,39 @@
 </template>
 
 <script setup>
-import { computed } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { HomeFilled, User, Search, MoreFilled } from '@element-plus/icons-vue'
+import { HomeFilled, User, Search, MoreFilled, Setting, Bell } from '@element-plus/icons-vue'
 import { logout as logoutApi } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
+import { useNotificationStore } from '@/stores/notification'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const notificationStore = useNotificationStore()
+
+// 登录后拉取未读数(契约 3.7.2:轻量接口,角标用);路由切换时校准
+// 阶段六 minor ③:守卫随组件注册/注销,防钩子累加
+let offAfterEach = null
+onMounted(() => {
+  if (userStore.isLoggedIn) notificationStore.fetchUnread()
+  offAfterEach = router.afterEach(() => {
+    if (userStore.isLoggedIn) notificationStore.fetchUnread()
+  })
+})
+onBeforeUnmount(() => offAfterEach?.())
 
 const avatarChar = computed(() => (userStore.school || '我').slice(0, 1))
+
+// 顶栏搜索(契约 3.4.6):回车后跳首页搜索模式
+const searchText = ref('')
+function doSearch() {
+  const kw = searchText.value.trim()
+  if (!kw) return
+  router.push({ path: '/home', query: { keyword: kw } })
+}
 
 function handleCommand(command) {
   if (command === 'profile') {
@@ -101,6 +141,7 @@ async function handleLogout() {
     // 10002/网络异常已由 request.js 统一提示；这里无论如何都要完成本地退出
   }
   userStore.clear()
+  notificationStore.clear() // 阶段六 minor ④:清角标,防下一账号看到残留未读数
   router.replace('/login')
 }
 </script>
@@ -198,6 +239,18 @@ async function handleLogout() {
   color: var(--text-2);
   cursor: pointer;
   transition: color 0.2s ease, background-color 0.2s ease;
+}
+
+.bell {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-2);
+  transition: color 0.2s ease;
+}
+
+.bell:hover {
+  color: var(--accent);
 }
 
 .more-btn:hover {

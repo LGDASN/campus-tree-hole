@@ -4,9 +4,11 @@
       <div class="admin-logo">树洞管理端</div>
       <el-menu :default-active="route.path" router class="admin-menu">
         <el-menu-item index="/admin/audit">审核队列</el-menu-item>
+        <el-menu-item index="/admin/ai-labels">AI 识别结果</el-menu-item>
         <template v-if="userStore.role === 'admin'">
           <el-menu-item index="/admin/words">敏感词管理</el-menu-item>
           <el-menu-item index="/admin/users">用户管理</el-menu-item>
+          <el-menu-item index="/admin/schools">学校管理</el-menu-item>
           <el-menu-item index="/admin/logs">操作日志</el-menu-item>
           <el-menu-item index="/admin/ai">AI 配置</el-menu-item>
           <el-menu-item index="/admin/params">参数配置</el-menu-item>
@@ -33,11 +35,13 @@
 import { useRoute, useRouter } from 'vue-router'
 import { logout as logoutApi } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
+import { useNotificationStore } from '@/stores/notification'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const notificationStore = useNotificationStore()
 
 async function handleLogout() {
   try {
@@ -46,6 +50,7 @@ async function handleLogout() {
     // 10002/网络异常已由 request.js 统一提示；这里无论如何都要完成本地退出
   }
   userStore.clear()
+  notificationStore.clear() // 阶段六 minor ④:清角标,防下一账号看到残留未读数
   router.replace('/login')
 }
 </script>
@@ -135,5 +140,28 @@ async function handleLogout() {
   flex: 1;
   padding: 20px 24px;
   overflow: auto;
+}
+
+/* ===== 移动端回退(阶段六 2.2,NFR-U-002):≤900px 侧栏折叠为顶部横向菜单条 =====
+   固定 200px 侧栏在 375px 下只剩 175px 内容区,表格不可用;照 UserLayout 同款思路 */
+@media (max-width: 900px) {
+  .admin-layout {
+    flex-direction: column;
+  }
+
+  .admin-aside {
+    width: 100%;
+    border-right: none;
+    border-bottom: 1px solid var(--border);
+  }
+
+  .admin-menu {
+    display: flex;
+    overflow-x: auto;
+  }
+
+  .admin-content {
+    padding: 12px;
+  }
 }
 </style>

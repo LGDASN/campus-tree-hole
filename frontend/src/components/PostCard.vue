@@ -1,39 +1,55 @@
 <template>
-  <article class="post-card" @click="$emit('click', post)">
-    <div class="post-head">
-      <AnonymousBadge :name="post.displayName" />
-      <el-tag v-if="post.emotionTag && post.emotionTag !== 'none'" size="small" round class="emotion-tag">
-        {{ emotionLabel }}
-      </el-tag>
+  <router-link :to="`/posts/${post.postId}`" class="post-card">
+    <div class="card-head">
+      <span class="card-avatar" :style="{ background: avatarColor(post.avatarSeed || post.displayName) }">
+        {{ (post.displayName || '匿')[0] }}
+      </span>
+      <span class="card-name">{{ post.displayName }}</span>
+      <el-tag v-if="emotionLabel" size="small" round class="emotion-tag">{{ emotionLabel }}</el-tag>
+      <span v-if="post.ipRegion" class="card-region">{{ post.ipRegion }}</span>
     </div>
+
     <p class="post-content">{{ post.content }}</p>
-    <div v-if="post.images && post.images.length" class="post-images">
-      <div v-for="(img, i) in post.images" :key="i" class="post-image">{{ i + 1 }}</div>
+
+    <div v-if="(post.images && post.images.length) || post.imageCount" class="post-images">
+      <template v-if="post.images && post.images.length">
+        <img v-for="(img, i) in post.images.slice(0, 3)" :key="i" :src="assetUrl(img)" class="post-image" :alt="`图片 ${i + 1}`" loading="lazy" />
+        <span v-if="post.images.length > 3" class="image-more">{{ post.images.length }} 张</span>
+      </template>
+      <span v-else class="post-image placeholder">🖼 {{ post.imageCount }} 张图片</span>
     </div>
+
     <div class="post-foot">
       <span>👍 {{ post.likeCount ?? 0 }}</span>
       <span>💬 {{ post.commentCount ?? 0 }}</span>
-      <span class="post-ttl">{{ post.ttlText || '' }}</span>
+      <span>⭐ {{ post.favoriteCount ?? 0 }}</span>
+      <span class="foot-time">{{ timeAgo(post.createdAt) }}</span>
+      <span class="foot-ttl">{{ ttlLabel(post.destroyAt) }}</span>
     </div>
-  </article>
+  </router-link>
 </template>
 
 <script setup>
 import { computed } from 'vue'
-import AnonymousBadge from '@/components/AnonymousBadge.vue'
+import { avatarColor } from '@/utils/avatar'
+import { timeAgo, ttlLabel } from '@/utils/timeAgo'
+import { assetUrl } from '@/utils/assetUrl'
 import { emotionTags, labelOf } from '@/stores/dict'
 
+// 契约 3.4.4 帖子卡片字段;3.1.6「我的树洞」无 images 数组但有 imageCount;3.1.8 收藏列表字段与 3.4.4 一致
 const props = defineProps({
   post: { type: Object, required: true },
 })
 
-defineEmits(['click'])
-
-const emotionLabel = computed(() => labelOf(emotionTags, props.post.emotionTag))
+const emotionLabel = computed(() => {
+  const tag = labelOf(emotionTags, props.post.emotionTag)
+  return props.post.emotionTag !== 'none' ? tag : ''
+})
 </script>
 
 <style scoped>
 .post-card {
+  display: block;
   background: var(--surface);
   -webkit-backdrop-filter: blur(var(--glass-blur));
   backdrop-filter: blur(var(--glass-blur));
@@ -42,8 +58,8 @@ const emotionLabel = computed(() => labelOf(emotionTags, props.post.emotionTag))
   border-radius: var(--radius-lg);
   padding: 16px;
   margin-bottom: 14px;
-  cursor: pointer;
   transition: transform 0.2s ease, border-color 0.2s ease;
+  text-decoration: none;
 }
 
 .post-card:hover {
@@ -51,10 +67,34 @@ const emotionLabel = computed(() => labelOf(emotionTags, props.post.emotionTag))
   border-color: var(--border-strong);
 }
 
-.post-head {
+.card-head {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  gap: 8px;
+}
+
+.card-avatar {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #fff;
+  font-size: 13px;
+  flex-shrink: 0;
+}
+
+.card-name {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.card-region {
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: 12px;
 }
 
 .post-content {
@@ -70,16 +110,34 @@ const emotionLabel = computed(() => labelOf(emotionTags, props.post.emotionTag))
   display: grid;
   grid-template-columns: repeat(3, 1fr);
   gap: 8px;
+  position: relative;
 }
 
 .post-image {
+  width: 100%;
   aspect-ratio: 1;
+  object-fit: cover;
   background: var(--tag-bg);
   border-radius: var(--radius-md);
+}
+
+.post-image.placeholder {
   display: flex;
   align-items: center;
   justify-content: center;
   color: var(--text-3);
+  font-size: 12px;
+}
+
+.image-more {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
 }
 
 .post-foot {
@@ -90,8 +148,12 @@ const emotionLabel = computed(() => labelOf(emotionTags, props.post.emotionTag))
   font-size: 13px;
 }
 
-.post-ttl {
+.foot-time {
   margin-left: auto;
+  color: var(--text-3);
+}
+
+.foot-ttl {
   color: var(--text-3);
 }
 
