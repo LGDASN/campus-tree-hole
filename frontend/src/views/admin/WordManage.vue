@@ -14,6 +14,12 @@
         <el-option value="intercept" label="intercept 拦截" />
         <el-option value="reject" label="reject 拒绝" />
       </el-select>
+      <!-- 阶段四 deferred 收口:启用状态筛选(契约 GET /words 支持 enabled 参数) -->
+      <el-select v-model="filters.enabled" class="toolbar-item" style="width: 110px" @change="reload">
+        <el-option value="" label="全部状态" />
+        <el-option value="true" label="启用" />
+        <el-option value="false" label="停用" />
+      </el-select>
       <el-button type="primary" class="tap-target" @click="openCreate">新增词条</el-button>
     </div>
 
@@ -133,12 +139,19 @@ const total = ref(0)
 const page = ref(1)
 const size = ref(20)
 const loading = ref(false)
-const filters = reactive({ keyword: '', category: '', action: '' })
+const filters = reactive({ keyword: '', category: '', action: '', enabled: '' })
 
 async function load() {
   loading.value = true
   try {
-    const d = await getWords({ keyword: filters.keyword || undefined, category: filters.category || undefined, action: filters.action || undefined, page: page.value, size: size.value })
+    const d = await getWords({
+      keyword: filters.keyword || undefined,
+      category: filters.category || undefined,
+      action: filters.action || undefined,
+      enabled: filters.enabled === '' ? undefined : filters.enabled === 'true',
+      page: page.value,
+      size: size.value,
+    })
     list.value = d.list
     total.value = d.total
   } finally {

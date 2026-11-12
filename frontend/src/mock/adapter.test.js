@@ -32,4 +32,19 @@ describe('mock/adapter 我的评论分页', () => {
     expect(typeof res.data.helpText).toBe('string')
     expect(res.data.helpText.length).toBeGreaterThan(0)
   })
+
+  // 注意:mock 词库 4 条全是 enabled=true(db.js),直接查 enabled=false 会空转断言;
+  // 改为经接口关闭一条 → 验证命中 → 复原,真正钉住过滤语义
+  it('GET /words 支持 enabled 筛选(阶段四 deferred 收口)', async () => {
+    const before = await call('get', '/words', { params: { page: 1, size: 100 }, headers: AUTH })
+    const target = before.data.list.find((w) => w.enabled)
+    await call('put', `/words/${target.wordId}`, { data: { enabled: false }, headers: AUTH })
+    const off = await call('get', '/words', { params: { enabled: false, page: 1, size: 100 }, headers: AUTH })
+    expect(off.data.list.length).toBeGreaterThan(0)
+    expect(off.data.list.every((w) => w.enabled === false)).toBe(true)
+    expect(off.data.list.some((w) => w.wordId === target.wordId)).toBe(true)
+    await call('put', `/words/${target.wordId}`, { data: { enabled: true }, headers: AUTH }) // 复原,防污染其他用例
+    const restored = await call('get', '/words', { params: { enabled: false, page: 1, size: 100 }, headers: AUTH })
+    expect(restored.data.list.length).toBe(0)
+  })
 })
