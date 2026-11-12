@@ -23,42 +23,49 @@
       <el-button type="primary" class="tap-target" @click="openCreate">新增词条</el-button>
     </div>
 
-    <el-table v-loading="loading" :data="list" class="word-table">
-      <el-table-column prop="word" label="词条" min-width="140" show-overflow-tooltip />
-      <el-table-column prop="matchType" label="匹配方式" width="100" />
-      <el-table-column label="分类" width="90">
-        <template #default="{ row }">{{ categoryNames[row.category] || row.category }}</template>
-      </el-table-column>
-      <el-table-column label="动作" width="120">
-        <template #default="{ row }">
-          <el-tag size="small" :type="actionMeta[row.action] || 'info'">{{ row.action }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="启用" width="80">
-        <template #default="{ row }">
-          <el-switch :model-value="row.enabled" @change="(v) => toggleEnabled(row, v)" />
-        </template>
-      </el-table-column>
-      <el-table-column prop="hitCount" label="命中数" width="90" />
-      <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
-      <el-table-column label="操作" width="130" fixed="right">
-        <template #default="{ row }">
-          <el-button text size="small" @click="openEdit(row)">编辑</el-button>
-          <el-button text size="small" type="danger" @click="confirmDelete(row)">删除</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <!-- 阶段六 2.3:加载失败给重试入口,避免误显示「暂无数据」 -->
+    <div v-if="loadFailed" class="list-failed">
+      <p class="failed-text">加载失败，请检查网络后重试</p>
+      <el-button class="tap-target" type="primary" @click="load">重试</el-button>
+    </div>
+    <template v-else>
+      <el-table v-loading="loading" :data="list" class="word-table">
+        <el-table-column prop="word" label="词条" min-width="140" show-overflow-tooltip />
+        <el-table-column prop="matchType" label="匹配方式" width="100" />
+        <el-table-column label="分类" width="90">
+          <template #default="{ row }">{{ categoryNames[row.category] || row.category }}</template>
+        </el-table-column>
+        <el-table-column label="动作" width="120">
+          <template #default="{ row }">
+            <el-tag size="small" :type="actionMeta[row.action] || 'info'">{{ row.action }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="启用" width="80">
+          <template #default="{ row }">
+            <el-switch :model-value="row.enabled" @change="(v) => toggleEnabled(row, v)" />
+          </template>
+        </el-table-column>
+        <el-table-column prop="hitCount" label="命中数" width="90" />
+        <el-table-column prop="remark" label="备注" min-width="120" show-overflow-tooltip />
+        <el-table-column label="操作" width="130" fixed="right">
+          <template #default="{ row }">
+            <el-button text size="small" @click="openEdit(row)">编辑</el-button>
+            <el-button text size="small" type="danger" @click="confirmDelete(row)">删除</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
 
-    <el-pagination
-      class="pagination"
-      layout="total, prev, pager, next, sizes"
-      :total="total"
-      v-model:current-page="page"
-      v-model:page-size="size"
-      :page-sizes="[10, 20, 50]"
-      @current-change="load"
-      @size-change="reload"
-    />
+      <el-pagination
+        class="pagination"
+        layout="total, prev, pager, next, sizes"
+        :total="total"
+        v-model:current-page="page"
+        v-model:page-size="size"
+        :page-sizes="[10, 20, 50]"
+        @current-change="load"
+        @size-change="reload"
+      />
+    </template>
 
     <!-- 正则测试区(契约 3.9.5:必须展示 normalizedText) -->
     <div class="section-card test-area">
@@ -139,10 +146,12 @@ const total = ref(0)
 const page = ref(1)
 const size = ref(20)
 const loading = ref(false)
+const loadFailed = ref(false)
 const filters = reactive({ keyword: '', category: '', action: '', enabled: '' })
 
 async function load() {
   loading.value = true
+  loadFailed.value = false
   try {
     const d = await getWords({
       keyword: filters.keyword || undefined,
@@ -154,6 +163,8 @@ async function load() {
     })
     list.value = d.list
     total.value = d.total
+  } catch {
+    loadFailed.value = true
   } finally {
     loading.value = false
   }
@@ -264,6 +275,19 @@ onMounted(load)
 .pagination {
   margin-top: 14px;
   justify-content: flex-end;
+}
+
+.list-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 0;
+}
+
+.failed-text {
+  color: var(--text-3);
+  font-size: 13px;
 }
 
 .section-card {

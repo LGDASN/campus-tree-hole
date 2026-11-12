@@ -17,43 +17,50 @@
       </el-select>
     </div>
 
-    <el-table v-loading="loading" :data="list" class="user-table">
-      <el-table-column prop="userId" label="ID" width="70" />
-      <el-table-column prop="phone" label="手机号" width="120">
-        <!-- 契约 3.11.1:后端已脱敏,前端直接展示,不做二次处理 -->
-      </el-table-column>
-      <el-table-column prop="school" label="学校" min-width="110" />
-      <el-table-column label="角色" width="90">
-        <template #default="{ row }">{{ roleNames[row.role] || row.role }}</template>
-      </el-table-column>
-      <el-table-column label="状态" width="90">
-        <template #default="{ row }">
-          <el-tag size="small" :type="statusTagTypes[row.status] || 'info'">{{ statusNames[row.status] || row.status }}</el-tag>
-        </template>
-      </el-table-column>
-      <el-table-column label="禁言至" width="170">
-        <template #default="{ row }">{{ row.banUntil ? formatDateTime(row.banUntil) : '-' }}</template>
-      </el-table-column>
-      <el-table-column prop="banReason" label="处罚原因" min-width="120" show-overflow-tooltip />
-      <el-table-column prop="postCount" label="发帖" width="70" />
-      <el-table-column prop="violationCount" label="违规" width="70" />
-      <el-table-column label="操作" width="90" fixed="right">
-        <template #default="{ row }">
-          <el-button text size="small" type="primary" :disabled="row.role === 'admin'" @click="openDialog(row)">处置</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
+    <!-- 阶段六 2.3:加载失败给重试入口,避免误显示「暂无数据」 -->
+    <div v-if="loadFailed" class="list-failed">
+      <p class="failed-text">加载失败，请检查网络后重试</p>
+      <el-button class="tap-target" type="primary" @click="load">重试</el-button>
+    </div>
+    <template v-else>
+      <el-table v-loading="loading" :data="list" class="user-table">
+        <el-table-column prop="userId" label="ID" width="70" />
+        <el-table-column prop="phone" label="手机号" width="120">
+          <!-- 契约 3.11.1:后端已脱敏,前端直接展示,不做二次处理 -->
+        </el-table-column>
+        <el-table-column prop="school" label="学校" min-width="110" />
+        <el-table-column label="角色" width="90">
+          <template #default="{ row }">{{ roleNames[row.role] || row.role }}</template>
+        </el-table-column>
+        <el-table-column label="状态" width="90">
+          <template #default="{ row }">
+            <el-tag size="small" :type="statusTagTypes[row.status] || 'info'">{{ statusNames[row.status] || row.status }}</el-tag>
+          </template>
+        </el-table-column>
+        <el-table-column label="禁言至" width="170">
+          <template #default="{ row }">{{ row.banUntil ? formatDateTime(row.banUntil) : '-' }}</template>
+        </el-table-column>
+        <el-table-column prop="banReason" label="处罚原因" min-width="120" show-overflow-tooltip />
+        <el-table-column prop="postCount" label="发帖" width="70" />
+        <el-table-column prop="violationCount" label="违规" width="70" />
+        <el-table-column label="操作" width="90" fixed="right">
+          <template #default="{ row }">
+            <el-button text size="small" type="primary" :disabled="row.role === 'admin'" @click="openDialog(row)">处置</el-button>
+          </template>
+        </el-table-column>
+      </el-table>
 
-    <el-pagination
-      class="pagination"
-      layout="total, prev, pager, next, sizes"
-      :total="total"
-      v-model:current-page="page"
-      v-model:page-size="size"
-      :page-sizes="[10, 20, 50]"
-      @current-change="load"
-      @size-change="reload"
-    />
+      <el-pagination
+        class="pagination"
+        layout="total, prev, pager, next, sizes"
+        :total="total"
+        v-model:current-page="page"
+        v-model:page-size="size"
+        :page-sizes="[10, 20, 50]"
+        @current-change="load"
+        @size-change="reload"
+      />
+    </template>
 
     <el-dialog v-model="dialogVisible" title="处置用户" width="440px">
       <template v-if="current">
@@ -98,10 +105,12 @@ const total = ref(0)
 const page = ref(1)
 const size = ref(20)
 const loading = ref(false)
+const loadFailed = ref(false)
 const filters = reactive({ phone: '', status: '', role: '' })
 
 async function load() {
   loading.value = true
+  loadFailed.value = false
   try {
     const d = await getAdminUsers({
       phone: filters.phone || undefined,
@@ -112,6 +121,8 @@ async function load() {
     })
     list.value = d.list
     total.value = d.total
+  } catch {
+    loadFailed.value = true
   } finally {
     loading.value = false
   }
@@ -193,6 +204,19 @@ onMounted(load)
 .pagination {
   margin-top: 14px;
   justify-content: flex-end;
+}
+
+.list-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 0;
+}
+
+.failed-text {
+  color: var(--text-3);
+  font-size: 13px;
 }
 
 .dialog-user {

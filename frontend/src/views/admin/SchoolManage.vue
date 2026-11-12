@@ -5,7 +5,12 @@
       <span class="toolbar-hint">停用后新用户将无法选择该校，存量用户不受影响</span>
     </div>
 
-    <el-table v-loading="loading" :data="list" class="school-table">
+    <!-- 阶段六 2.3:加载失败给重试入口,避免误显示「暂无数据」 -->
+    <div v-if="loadFailed" class="list-failed">
+      <p class="failed-text">加载失败，请检查网络后重试</p>
+      <el-button class="tap-target" type="primary" @click="load">重试</el-button>
+    </div>
+    <el-table v-else v-loading="loading" :data="list" class="school-table">
       <el-table-column prop="id" label="ID" width="70" />
       <el-table-column prop="name" label="学校名称" min-width="160" />
       <el-table-column label="状态" width="110">
@@ -52,11 +57,15 @@ import { createSchool, getAdminSchools, updateSchoolStatus } from '@/api/school'
 
 const list = ref([])
 const loading = ref(true)
+const loadFailed = ref(false)
 
 async function load() {
   loading.value = true
+  loadFailed.value = false
   try {
     list.value = await getAdminSchools() // 3.12.2：含停用项与统计
+  } catch {
+    loadFailed.value = true
   } finally {
     loading.value = false
   }
@@ -130,5 +139,18 @@ async function toggleStatus(row) {
   background: var(--surface);
   border-radius: var(--radius-lg);
   overflow: hidden;
+}
+
+.list-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 40px 0;
+}
+
+.failed-text {
+  color: var(--text-3);
+  font-size: 13px;
 }
 </style>
