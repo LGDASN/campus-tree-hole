@@ -90,7 +90,7 @@
 </template>
 
 <script setup>
-import { computed, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { HomeFilled, User, Search, MoreFilled, Setting, Bell } from '@element-plus/icons-vue'
 import { logout as logoutApi } from '@/api/auth'
@@ -104,12 +104,15 @@ const userStore = useUserStore()
 const notificationStore = useNotificationStore()
 
 // 登录后拉取未读数(契约 3.7.2:轻量接口,角标用);路由切换时校准
+// 阶段六 minor ③:守卫随组件注册/注销,防钩子累加
+let offAfterEach = null
 onMounted(() => {
   if (userStore.isLoggedIn) notificationStore.fetchUnread()
+  offAfterEach = router.afterEach(() => {
+    if (userStore.isLoggedIn) notificationStore.fetchUnread()
+  })
 })
-router.afterEach(() => {
-  if (userStore.isLoggedIn) notificationStore.fetchUnread()
-})
+onBeforeUnmount(() => offAfterEach?.())
 
 const avatarChar = computed(() => (userStore.school || '我').slice(0, 1))
 
@@ -138,6 +141,7 @@ async function handleLogout() {
     // 10002/网络异常已由 request.js 统一提示；这里无论如何都要完成本地退出
   }
   userStore.clear()
+  notificationStore.clear() // 阶段六 minor ④:清角标,防下一账号看到残留未读数
   router.replace('/login')
 }
 </script>

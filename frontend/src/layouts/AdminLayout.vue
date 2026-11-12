@@ -35,11 +35,13 @@
 import { useRoute, useRouter } from 'vue-router'
 import { logout as logoutApi } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
+import { useNotificationStore } from '@/stores/notification'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
+const notificationStore = useNotificationStore()
 
 async function handleLogout() {
   try {
@@ -48,6 +50,7 @@ async function handleLogout() {
     // 10002/网络异常已由 request.js 统一提示；这里无论如何都要完成本地退出
   }
   userStore.clear()
+  notificationStore.clear() // 阶段六 minor ④:清角标,防下一账号看到残留未读数
   router.replace('/login')
 }
 </script>
