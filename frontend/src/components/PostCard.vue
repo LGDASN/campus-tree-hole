@@ -13,7 +13,7 @@
 
     <div v-if="(post.images && post.images.length) || post.imageCount" class="post-images">
       <template v-if="post.images && post.images.length">
-        <img v-for="(img, i) in post.images.slice(0, 3)" :key="i" :src="assetUrl(img)" class="post-image" :alt="`图片 ${i + 1}`" />
+        <img v-for="(img, i) in post.images.slice(0, 3)" :key="i" :src="assetUrl(img)" class="post-image" :alt="`图片 ${i + 1}`" loading="lazy" />
         <span v-if="post.images.length > 3" class="image-more">{{ post.images.length }} 张</span>
       </template>
       <span v-else class="post-image placeholder">🖼 {{ post.imageCount }} 张图片</span>
