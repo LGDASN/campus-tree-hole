@@ -2,18 +2,29 @@
   <div class="admin-layout">
     <aside class="admin-aside">
       <div class="admin-logo">树洞管理端</div>
+      <!-- ⭐ 菜单按"治理链路"分组：内容 → 规则 → 账号 → 系统 → 审计。
+           内容处置不再占一个菜单位，改为顶栏按钮 / 带参跳转打开的弹窗（见下方 Dialog）。 -->
       <el-menu :default-active="route.path" router class="admin-menu">
-        <el-menu-item index="/admin/audit">审核队列</el-menu-item>
-        <el-menu-item index="/admin/disposition">内容处置</el-menu-item>
-        <el-menu-item index="/admin/ai-labels">AI 识别结果</el-menu-item>
+        <el-menu-item-group title="内容治理">
+          <el-menu-item index="/admin/audit">审核队列</el-menu-item>
+          <el-menu-item index="/admin/ai-labels">AI 识别结果</el-menu-item>
+        </el-menu-item-group>
         <template v-if="userStore.role === 'admin'">
-          <el-menu-item index="/admin/words">敏感词管理</el-menu-item>
-          <el-menu-item index="/admin/users">用户管理</el-menu-item>
-          <el-menu-item index="/admin/schools">学校管理</el-menu-item>
-          <el-menu-item index="/admin/logs">操作日志</el-menu-item>
-          <el-menu-item index="/admin/ai">AI 配置</el-menu-item>
-          <el-menu-item index="/admin/params">参数配置</el-menu-item>
-          <el-menu-item index="/admin/topics">话题管理</el-menu-item>
+          <el-menu-item-group title="规则维护">
+            <el-menu-item index="/admin/words">敏感词管理</el-menu-item>
+            <el-menu-item index="/admin/topics">话题管理</el-menu-item>
+          </el-menu-item-group>
+          <el-menu-item-group title="账号与组织">
+            <el-menu-item index="/admin/users">用户管理</el-menu-item>
+            <el-menu-item index="/admin/schools">学校管理</el-menu-item>
+          </el-menu-item-group>
+          <el-menu-item-group title="系统设置">
+            <el-menu-item index="/admin/ai">AI 配置</el-menu-item>
+            <el-menu-item index="/admin/params">参数配置</el-menu-item>
+          </el-menu-item-group>
+          <el-menu-item-group title="审计记录">
+            <el-menu-item index="/admin/logs">操作日志</el-menu-item>
+          </el-menu-item-group>
         </template>
       </el-menu>
     </aside>
@@ -21,6 +32,11 @@
       <header class="admin-top">
         <span class="admin-title">{{ route.meta.title }}</span>
         <div class="admin-actions">
+          <!-- ⭐ 内容处置：窗口形式。任何管理页都能从这里打开；也可用 /admin/audit?dispose=123 跳转直达 -->
+          <el-button class="quick-dispose" @click="openDispose">
+            <el-icon><EditPen /></el-icon>
+            <span>内容处置</span>
+          </el-button>
           <ThemeSwitcher />
           <router-link to="/home" class="back-link tap-target">返回用户端</router-link>
           <el-button text @click="handleLogout">退出登录</el-button>
@@ -30,20 +46,50 @@
         <router-view />
       </main>
     </div>
+
+    <ContentDispositionDialog v-model="disposeVisible" :post-id="disposePostId" />
   </div>
 </template>
 
 <script setup>
+import { ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { logout as logoutApi } from '@/api/auth'
 import { useUserStore } from '@/stores/user'
 import { useNotificationStore } from '@/stores/notification'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
+import ContentDispositionDialog from '@/components/ContentDispositionDialog.vue'
 
 const route = useRoute()
 const router = useRouter()
 const userStore = useUserStore()
 const notificationStore = useNotificationStore()
+
+// —— 内容处置窗口 ——
+// ⭐ 它是"窗口"而不是菜单页：顶栏按钮可直接打开；其它页面通过
+//    /admin/<当前页>?dispose=<帖子ID> 跳转进来时自动打开并预填 ID。
+const disposeVisible = ref(false)
+const disposePostId = ref('')
+
+function openDispose() {
+  disposePostId.value = ''
+  disposeVisible.value = true
+}
+
+/** 消费 ?dispose= 参数：数字则预填 ID，其它值（如 new）只打开空窗口 */
+function consumeDisposeQuery() {
+  const raw = route.query.dispose
+  if (raw == null) return
+  const value = Array.isArray(raw) ? String(raw[0]) : String(raw)
+  disposePostId.value = /^\d+$/.test(value) ? value : ''
+  disposeVisible.value = true
+  // 打开后立即从地址栏移除参数：刷新不会反复弹窗，也不会污染复制出去的链接
+  const query = { ...route.query }
+  delete query.dispose
+  router.replace({ path: route.path, query })
+}
+
+watch(() => route.query.dispose, consumeDisposeQuery, { immediate: true })
 
 async function handleLogout() {
   try {
@@ -111,6 +157,58 @@ async function handleLogout() {
   font-weight: 500;
 }
 
+/* 分组标签：鲜艳蓝色 + 小字号加粗，与深灰的可点击菜单项形成明确对比 */
+.admin-menu :deep(.el-menu-item-group__title) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 14px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  line-height: 1;
+  color: #2f6fed;
+}
+
+/* 蓝色圆点进一步表明"这是分类标签，不是菜单项" */
+.admin-menu :deep(.el-menu-item-group__title::before) {
+  content: '';
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #7fa3f2;
+}
+
+.admin-menu :deep(.el-menu-item-group:first-child .el-menu-item-group__title) {
+  padding-top: 4px;
+}
+
+.admin-menu {
+  max-height: calc(100vh - 60px);
+  overflow-y: auto;
+}
+
+/* 顶栏「内容处置」：低饱和蓝底，区别于普通文字按钮 */
+.quick-dispose {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border: none;
+  border-radius: 8px;
+  background: #eef3fc;
+  color: #3f63c4;
+  font-size: 13px;
+  transition: background-color 0.15s ease;
+}
+
+.quick-dispose:hover,
+.quick-dispose:focus {
+  background: #e2ebfa;
+  color: #3f63c4;
+}
+
 .admin-main {
   flex: 1;
   min-width: 0;
@@ -174,7 +272,22 @@ async function handleLogout() {
 
   .admin-menu {
     display: flex;
+    flex-wrap: wrap;
     overflow-x: auto;
+    max-height: none;
+  }
+
+  /* 移动端把分组拆平：标题隐藏，各分组列表横向并排 */
+  .admin-menu :deep(.el-menu-item-group) {
+    display: contents;
+  }
+
+  .admin-menu :deep(.el-menu-item-group__title) {
+    display: none;
+  }
+
+  .admin-menu :deep(.el-menu-item-group__list) {
+    display: flex;
   }
 
   .admin-content {
@@ -413,5 +526,221 @@ async function handleLogout() {
 /* ---- 分页/加载条：去装饰 ---- */
 .admin-layout .admin-content .el-loading-mask {
   background: rgba(255, 255, 255, 0.7);
+}
+</style>
+
+<!-- ============================================================================
+     管理端弹窗统一视觉（全局，不带 scoped）
+     ----------------------------------------------------------------------------
+     Element Plus 的 el-dialog 会 teleport 到 body，落在 .admin-layout 之外，
+     因此不能复用上面的布局级作用域。这里用 .admin-modal 作为唯一挂载点：
+     处置用户 / 内容处置 / 学校编辑等弹窗只需加一个 class，即得到同一套
+     圆角、阴影、标题层级、按钮主次与控件样式。
+     ========================================================================== -->
+<style>
+.admin-modal.el-dialog {
+  max-width: calc(100vw - 32px);
+  padding: 0;
+  border-radius: 16px;
+  overflow: hidden;
+  box-shadow: 0 24px 60px rgba(16, 24, 40, 0.16), 0 2px 8px rgba(16, 24, 40, 0.05);
+}
+
+.admin-modal .el-dialog__header {
+  margin: 0;
+  padding: 22px 26px 0;
+}
+
+.admin-modal .el-dialog__headerbtn {
+  top: 14px;
+  right: 14px;
+  width: 32px;
+  height: 32px;
+  border-radius: 8px;
+}
+
+.admin-modal .el-dialog__headerbtn:hover {
+  background: #f4f6fa;
+}
+
+.admin-modal .el-dialog__headerbtn .el-dialog__close {
+  color: #98a2b3;
+}
+
+.admin-modal .el-dialog__body {
+  padding: 16px 26px 8px;
+  /* 内容处置可能带多张图片：限制高度并在弹窗内滚动，避免按钮被挤出视口 */
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
+}
+
+.admin-modal .el-dialog__footer {
+  padding: 12px 26px 22px;
+}
+
+/* ---- 标题层级：标题加粗，说明文字弱化 ---- */
+.admin-modal .modal-head {
+  padding-right: 28px;
+}
+
+.admin-modal .modal-title {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  color: #1f2733;
+}
+
+.admin-modal .modal-sub {
+  margin: 6px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: #98a2b3;
+}
+
+/* ---- 字段 ---- */
+.admin-modal .field-block {
+  margin-top: 16px;
+}
+
+.admin-modal .field-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+
+.admin-modal .field-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: #5a6474;
+}
+
+.admin-modal .field-label em {
+  margin-left: 4px;
+  font-style: normal;
+  font-weight: 400;
+  color: #98a2b3;
+}
+
+.admin-modal .field-hint {
+  font-size: 12px;
+  color: #98a2b3;
+}
+
+/* ---- 分段选择：选中为项目统一低饱和蓝 ---- */
+.admin-modal .segmented {
+  display: flex;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #f4f6fa;
+}
+
+.admin-modal .segmented .seg {
+  flex: 1;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: #5a6474;
+  font-size: 13px;
+  line-height: 32px;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.admin-modal .segmented .seg:hover {
+  color: #3f63c4;
+}
+
+.admin-modal .segmented .seg.is-active {
+  background: #4e74d9;
+  color: #fff;
+  font-weight: 500;
+  box-shadow: 0 1px 3px rgba(78, 116, 217, 0.28);
+}
+
+/* ---- 输入控件：柔和圆角、统一描边 ---- */
+.admin-modal .el-input__wrapper,
+.admin-modal .el-select__wrapper {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px #e5e9f0 inset;
+}
+
+.admin-modal .el-input__wrapper:hover,
+.admin-modal .el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px #cfd7e3 inset;
+}
+
+.admin-modal .el-textarea__inner {
+  padding: 10px 12px;
+  border-radius: 10px;
+  box-shadow: 0 0 0 1px #e5e9f0 inset;
+  font-size: 13px;
+  line-height: 1.7;
+  resize: vertical;
+}
+
+.admin-modal .el-textarea__inner:focus {
+  box-shadow: 0 0 0 1px #4e74d9 inset, 0 0 0 3px rgba(78, 116, 217, 0.12);
+}
+
+/* ---- 底部按钮：主次分明 ---- */
+.admin-modal .modal-footer {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.admin-modal .footer-note {
+  font-size: 12px;
+  color: #98a2b3;
+}
+
+.admin-modal .footer-actions {
+  display: inline-flex;
+  gap: 10px;
+  margin-left: auto;
+}
+
+.admin-modal .btn-cancel {
+  height: 36px;
+  padding: 0 18px;
+  border: 1px solid #e5e9f0;
+  border-radius: 8px;
+  background: #fff;
+  color: #5a6474;
+}
+
+.admin-modal .btn-cancel:hover,
+.admin-modal .btn-cancel:focus {
+  border-color: #cfd7e3;
+  background: #fafbfc;
+  color: #1f2733;
+}
+
+.admin-modal .btn-confirm {
+  height: 36px;
+  padding: 0 20px;
+  border: none;
+  border-radius: 8px;
+  background: #4e74d9;
+  color: #fff;
+  font-weight: 500;
+}
+
+.admin-modal .btn-confirm:hover,
+.admin-modal .btn-confirm:focus {
+  background: #3f63c4;
+  color: #fff;
+}
+
+.admin-modal .btn-confirm.is-disabled,
+.admin-modal .btn-confirm.is-disabled:hover {
+  background: #a3b5ec;
+  color: #fff;
 }
 </style>

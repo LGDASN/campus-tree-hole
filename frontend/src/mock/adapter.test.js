@@ -35,6 +35,26 @@ describe('mock/adapter 我的评论分页', () => {
 
   // 注意:mock 词库 4 条全是 enabled=true(db.js),直接查 enabled=false 会空转断言;
   // 改为经接口关闭一条 → 验证命中 → 复原,真正钉住过滤语义
+  it('操作日志导出:按筛选条件返回带 BOM 的 CSV', async () => {
+    const res = await call('get', '/admin/operation-logs/export', { params: { action: 'EDIT_WORD' }, headers: AUTH })
+    expect(res.code).toBe(0)
+    expect(res.data.content.startsWith('\uFEFF')).toBe(true)
+    expect(res.data.content).toContain('日志ID,时间')
+    expect(res.data.exported).toBe(res.data.total)
+    expect(res.data.content).toContain('EDIT_WORD')
+  })
+
+  it('AI 配置恢复默认:自动处置阈值回到启动快照', async () => {
+    await call('put', '/ai/config', { data: { autoBlockThreshold: 1, auditThreshold: 0.1 }, headers: AUTH })
+    const changed = await call('get', '/ai/config', { headers: AUTH })
+    expect(changed.data.autoBlockThreshold).toBe(1)
+    const reset = await call('post', '/ai/config/reset', { headers: AUTH })
+    expect(reset.code).toBe(0)
+    const after = await call('get', '/ai/config', { headers: AUTH })
+    expect(after.data.autoBlockThreshold).toBe(0.9)
+    expect(after.data.auditThreshold).toBe(0.7)
+  })
+
   it('GET /words 支持 enabled 筛选(阶段四 deferred 收口)', async () => {
     const before = await call('get', '/words', { params: { page: 1, size: 100 }, headers: AUTH })
     const target = before.data.list.find((w) => w.enabled)

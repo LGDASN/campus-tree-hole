@@ -86,10 +86,17 @@ const routes = [
         meta: { title: '任务处置', requiresAuth: true, roles: ['auditor', 'admin'] },
       },
       {
+        // ⭐ 内容处置已改为「窗口」形式（AdminLayout 里的 ContentDispositionDialog）。
+        //    这里保留旧地址的重定向，避免历史链接/AI 识别结果页的旧跳转发 404：
+        //    /admin/disposition?id=123 → /admin/audit?dispose=123，由布局监听后打开弹窗。
         path: 'disposition',
-        name: 'ContentDisposition',
-        component: () => import('@/views/admin/ContentDisposition.vue'),
-        meta: { title: '内容处置', requiresAuth: true, roles: ['auditor', 'admin'] },
+        redirect: (to) => {
+          const query = { ...to.query }
+          const id = query.id
+          delete query.id
+          if (id) query.dispose = String(id)
+          return { path: '/admin/audit', query }
+        },
       },
       {
         path: 'ai-labels',

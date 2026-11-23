@@ -16,3 +16,12 @@ export function createSchool(data) {
 export function updateSchoolStatus(id, data) {
   return request.put(`/admin/schools/${id}/status`, data)
 }
+
+// 改名 / 删除（仅管理员）：后端只允许对「无用户、无帖子」的学校执行，理由必填
+export function updateSchool(id, data) {
+  return request.put(`/admin/schools/${id}`, data)
+}
+
+export function deleteSchool(id, data) {
+  return request.delete(`/admin/schools/${id}`, { data })
+}

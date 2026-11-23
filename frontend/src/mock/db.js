@@ -148,12 +148,28 @@ export const mockAiLabels = [
   { labelId: 7002, targetType: 'post', targetId: 209, displayName: '今晚的橘猫', contentPreview: '考试周求组队复习', provider: 'deepseek/1.0', riskScore: 0.21, labels: [{ label: 'negative_emotion', score: 0.21 }], emotionGuess: null, emotionSource: 'user', isFalsePositive: false, createdAt: iso(-2 * 3600000) },
 ]
 
-export const mockAiConfig = {
-  auditEnabled: true, auditThreshold: 0.7, auditTimeoutMs: 5000,
-  replyEnabled: true, replyTimeoutMs: 8000, replyDailyLimit: 200,
-  provider: 'deepseek/1.0', apiKeyConfigured: false,
+export const mockAiConfigDefaults = {
+  auditEnabled: true,
+  auditThreshold: 0.7,
+  auditTimeoutMs: 5000,
+  autoBlockEnabled: true,
+  autoBlockThreshold: 0.9,
+  replyEnabled: true,
+  replyTimeoutMs: 8000,
+  replyDailyLimit: 200,
+  provider: 'deepseek/1.0',
+  apiKeyConfigured: false,
   fallbackTemplates: ['看到你的分享了，希望你能好受一些。', '谢谢你愿意说出来，我们都在。'],
 }
+
+// 运行中的配置（管理端 PUT 会改它）；「恢复默认」用上面的快照
+export const mockAiConfig = { ...mockAiConfigDefaults, fallbackTemplates: [...mockAiConfigDefaults.fallbackTemplates] }
+
+// AI 暖心回复（用于 AI 配置页的真实统计聚合）
+export const mockAiReplies = [
+  { replyId: 1, postId: 201, createdAt: iso(-2 * 3600000) },
+  { replyId: 2, postId: 207, createdAt: iso(-30 * 3600000) },
+]
 
 export const mockUsers = [
   { userId: 1, phone: '138****0001', school: '演示大学', role: 'admin', status: 'normal', banUntil: null, banReason: null, postCount: 3, violationCount: 0, createdAt: iso(-30 * 86400000) },
@@ -161,10 +177,17 @@ export const mockUsers = [
   { userId: 4, phone: '139****5053', school: '演示大学', role: 'user', status: 'muted', banUntil: iso(3 * 86400000), banReason: '多次发布人身攻击内容', postCount: 1, violationCount: 2, createdAt: iso(-2 * 86400000) },
 ]
 
-export const mockParams = {
-  ttlOptions: [3600, 21600, 86400, 604800, 0], defaultTtl: 86400,
-  postRateLimit: { perHour: 10, perDay: 30 }, commentRateLimit: { perHour: 30 },
-  reportRateLimit: { perHour: 30 }, searchRateLimit: { perMinute: 30 },
-  uploadRateLimit: { perHour: 30 }, regenerateLimit: { perMinute: 20 },
+export const mockParamsDefaults = {
+  ttlOptions: [3600, 21600, 86400, 604800, 0],
+  defaultTtl: 86400,
+  postRateLimit: { perHour: 10, perDay: 30 },
+  commentRateLimit: { perHour: 30 },
+  reportRateLimit: { perHour: 30 },
+  searchRateLimit: { perMinute: 30 },
+  uploadRateLimit: { perHour: 30 },
+  regenerateLimit: { perMinute: 20 },
   aiAuditThreshold: 0.7,
 }
+
+// 运行中的参数（管理端 PUT 会改它）；「恢复默认」用上面的快照
+export const mockParams = JSON.parse(JSON.stringify(mockParamsDefaults))

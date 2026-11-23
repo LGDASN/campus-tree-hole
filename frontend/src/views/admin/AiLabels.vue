@@ -74,9 +74,14 @@ const maxScore = ref('')
 const onlyFalsePositive = ref(false)
 const router = useRouter()
 
-/** 跳到「内容处置」并带上帖子号（那边会预填并自动加载） */
+/**
+ * 跳到「内容处置」窗口并带上帖子号。
+ *
+ * ⭐ 内容处置不再是独立菜单页：这里用 query 参数触发 AdminLayout 的全局弹窗，
+ * 由布局在打开后清掉参数（刷新不会反复弹窗）。
+ */
 function goDispose(postId) {
-  router.push({ path: '/admin/disposition', query: { id: String(postId) } })
+  router.push({ path: '/admin/audit', query: { dispose: String(postId) } })
 }
 
 const feed = useCursorList(

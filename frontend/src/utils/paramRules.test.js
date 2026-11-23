@@ -15,6 +15,8 @@ describe('utils/paramRules', () => {
     expect(validateParams({ ttlOptions: [3600, 0], defaultTtl: 86400 }).join()).toContain('默认')
     expect(validateParams({ ttlOptions: [3600], defaultTtl: 3600 }).join()).toContain('永久')
     expect(validateParams({ ttlOptions: [3600, 0], defaultTtl: 3600 })).toEqual([])
+    expect(validateParams({ ttlOptions: [3600, 3600, 0], defaultTtl: 3600 }).join()).toContain('重复')
+    expect(validateParams({ ttlOptions: [1, 2, 3, 4, 5, 0], defaultTtl: 1 }).join()).toContain('最多')
   })
 
   it('buildParamsPayload 只提交与初始快照不同的字段(部分更新语义)', () => {

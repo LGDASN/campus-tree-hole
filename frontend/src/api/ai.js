@@ -16,3 +16,24 @@ export function getAiConfig() {
 export function updateAiConfig(data) {
   return request.put('/ai/config', data)
 }
+
+// —— 管理端扩展能力（均为真实执行，不是演示占位） ——
+// 恢复默认：后端从「启动时的配置快照」恢复，不是前端写死一份默认值
+export function resetAiConfig() {
+  return request.post('/ai/config/reset')
+}
+
+// 运行统计：按 ai_label / ai_reply 实时聚合
+export function getAiConfigStats() {
+  return request.get('/ai/config/stats')
+}
+
+// 连通性自检：真实发起一次极小的模型调用
+export function testAiConnection() {
+  return request.post('/ai/config/test')
+}
+
+// 内容识别试跑：用当前配置识别一段文本，不产生任何处置
+export function testAiAudit(text) {
+  return request.post('/ai/test-audit', { text })
+}

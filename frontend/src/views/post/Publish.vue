@@ -55,17 +55,19 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { createPost } from '@/api/post'
 import { DEFAULT_TTL } from '@/utils/ttlOptions'
+import { useConfigStore } from '@/stores/config'
 import AnonymousBadge from '@/components/AnonymousBadge.vue'
 import ImageUpload from '@/components/ImageUpload.vue'
 import TtlPicker from '@/components/TtlPicker.vue'
 import EmotionTagPicker from '@/components/EmotionTagPicker.vue'
 
 const router = useRouter()
+const configStore = useConfigStore()
 
 const content = ref('')
 const contentError = ref('')
@@ -78,6 +80,14 @@ const images = ref([])
 const ttl = ref(DEFAULT_TTL)
 const emotionTag = ref('none')
 const submitting = ref(false)
+
+// ⭐ 默认 TTL 也来自参数中心（管理员可改），而不是写死 24 小时；拿不到时回退 DEFAULT_TTL
+onMounted(async () => {
+  await configStore.load()
+  if (configStore.defaultTtl != null) {
+    ttl.value = configStore.defaultTtl
+  }
+})
 
 function validate() {
   const t = title.value.trim()

@@ -6,12 +6,17 @@
         <el-option value="processing" label="处理中" />
         <el-option value="done" label="已完成" />
       </el-select>
-      <el-select v-model="source" class="toolbar-item" style="width: 130px" @change="reload">
+      <el-select v-model="source" class="toolbar-item" style="width: 130px" placeholder="全部来源" @change="reload">
         <el-option value="" label="全部来源" />
         <el-option value="word" label="敏感词" />
         <el-option value="report" label="举报" />
         <el-option value="ai" label="AI" />
       </el-select>
+      <!-- ⭐ 没有审核任务也能处置：打开全局「内容处置」窗口，按帖子 ID 直达 -->
+      <el-button class="dispose-entry" @click="openDirectDispose">
+        <el-icon><EditPen /></el-icon>
+        <span>按 ID 直接处置</span>
+      </el-button>
     </div>
 
     <div v-loading="feed.loading.value" class="queue-list">
@@ -38,7 +43,10 @@
             <span class="task-type">{{ t.targetType === 'post' ? '帖子' : '评论' }} #{{ t.targetId }}</span>
             <span class="task-time">{{ timeAgo(t.createdAt) }}</span>
           </div>
-          <p class="task-preview">{{ t.displayName }}：{{ t.contentPreview }}</p>
+          <p class="task-preview">
+            <span v-if="t.displayName" class="task-author">{{ t.displayName }}：</span>
+            <span :class="{ 'is-missing': !t.contentPreview || t.contentPreview.includes('不可见') }">{{ t.contentPreview }}</span>
+          </p>
           <div class="task-foot">
             <span v-if="t.reportCount > 0" class="report-count">{{ t.reportCount }} 人举报</span>
             <span v-if="t.machineScore != null" class="machine-score">AI 风险分 {{ t.machineScore }}</span>
@@ -57,6 +65,7 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { getAuditTasks } from '@/api/audit'
 import { useCursorList } from '@/composables/useCursorList'
 import { isDeadlinePassed, priorityMeta } from '@/utils/auditUtils'
@@ -66,6 +75,12 @@ import EmptyState from '@/components/EmptyState.vue'
 // 契约 3.8.1:出参只含 anonymousIdentityId + displayName,绝不渲染真实身份(审核端零身份泄露)
 const status = ref('pending')
 const source = ref('')
+const router = useRouter()
+
+/** 打开全局「内容处置」窗口（布局监听 dispose 参数；new = 空窗口待输入 ID） */
+function openDirectDispose() {
+  router.push({ path: '/admin/audit', query: { dispose: 'new' } })
+}
 
 const feed = useCursorList(({ cursor, size }) => getAuditTasks({ status: status.value || undefined, source: source.value || undefined, cursor, size }), { size: 20 })
 
@@ -88,8 +103,31 @@ onBeforeUnmount(() => observer?.disconnect())
 <style scoped>
 .toolbar {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 10px;
   margin-bottom: 14px;
+}
+
+.dispose-entry {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid #dbe3f3;
+  border-radius: 8px;
+  background: #f7f9fe;
+  color: #3f63c4;
+  font-size: 13px;
+}
+
+.dispose-entry:hover,
+.dispose-entry:focus {
+  border-color: #b9c7ea;
+  background: #eef3fc;
+  color: #3f63c4;
 }
 
 .queue-list {
@@ -143,6 +181,14 @@ onBeforeUnmount(() => observer?.disconnect())
   line-height: 1.7;
   color: var(--text-1);
   word-break: break-word;
+}
+
+.task-author {
+  color: var(--text-2);
+}
+
+.task-preview .is-missing {
+  color: var(--text-3);
 }
 
 .task-foot {

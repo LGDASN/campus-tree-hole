@@ -22,20 +22,50 @@
           </div>
 
           <div class="item-grid">
-            <article class="item-card">
+            <article class="item-card item-card-wide">
               <div class="item-text">
                 <h3>TTL 档位</h3>
-                <p>发帖页可选的销毁时长（由管理员维护）</p>
+                <p>发帖页可选的销毁时长。这里增删档位后，发布页会立即按新档位渲染（后端同时校验）</p>
               </div>
               <div class="chip-row">
-                <span v-for="v in form.ttlOptions" :key="v" class="chip">{{ ttlLabelOf(v) }}</span>
+                <span v-for="(v, i) in form.ttlOptions" :key="v" class="chip chip-editable">
+                  {{ ttlLabelOf(v) }}
+                  <button
+                    type="button"
+                    class="chip-remove"
+                    title="移除该档位"
+                    :disabled="form.ttlOptions.length <= 1"
+                    @click="removeTtlOption(i)"
+                  >
+                    ×
+                  </button>
+                </span>
+                <span v-if="!form.ttlOptions.includes(0)" class="chip is-missing">缺少「永久」</span>
+              </div>
+              <div class="ttl-add-row">
+                <el-input-number
+                  v-model="newTtlHours"
+                  :min="1"
+                  :max="720"
+                  :step="1"
+                  controls-position="right"
+                  class="ctl ctl-number ttl-hours"
+                />
+                <span class="ttl-add-unit">小时</span>
+                <el-button class="ttl-add-btn" :disabled="form.ttlOptions.length >= 5" @click="addTtlOption">
+                  添加档位
+                </el-button>
+                <el-button class="ttl-add-btn" :disabled="form.ttlOptions.includes(0)" @click="addPermanentOption">
+                  添加「永久」
+                </el-button>
+                <span class="ttl-add-hint">最多 5 个档位，且必须包含「永久」</span>
               </div>
             </article>
 
             <article class="item-card">
               <div class="item-text">
                 <h3>默认 TTL</h3>
-                <p>新帖未主动选择时的销毁时长</p>
+                <p>新帖未主动选择时的销毁时长，必须是上方档位之一</p>
               </div>
               <el-select v-model="form.defaultTtl" class="ctl ctl-select">
                 <el-option v-for="v in form.ttlOptions" :key="v" :value="v" :label="ttlLabelOf(v)" />
@@ -206,8 +236,17 @@
         </section>
 
         <footer class="save-bar">
-          <p class="save-hint">保存后立即生效；限流阈值会影响全站体验，请谨慎调整。</p>
-          <el-button class="btn-primary" :loading="saving" @click="save">保存参数</el-button>
+          <p class="save-hint">
+            <template v-if="changedCount > 0">有 {{ changedCount }} 项未保存的改动；保存后立即生效</template>
+            <template v-else>参数已保存；限流阈值会影响全站体验，请谨慎调整</template>
+          </p>
+          <div class="save-actions">
+            <el-button class="btn-ghost" :loading="resetting" @click="resetDefaults">恢复默认</el-button>
+            <el-button class="btn-ghost" :disabled="changedCount === 0" @click="undoChanges">撤销修改</el-button>
+            <el-button class="btn-primary" :loading="saving" :disabled="changedCount === 0" @click="save">
+              保存参数
+            </el-button>
+          </div>
         </footer>
       </template>
     </div>
@@ -215,9 +254,9 @@
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
+import { computed, onMounted, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { getParams, updateParams } from '@/api/admin'
+import { getParams, resetParams, updateParams } from '@/api/admin'
 import { buildParamsPayload, validateLimit, validateParams } from '@/utils/paramRules'
 import { ttlLabelOf } from '@/utils/ttlOptions'
 
@@ -226,18 +265,108 @@ const initial = ref(null)
 const loading = ref(true)
 const loadFailed = ref(false)
 const saving = ref(false)
+const resetting = ref(false)
+
+/** 新增 TTL 档位的输入（小时） */
+const newTtlHours = ref(2)
+
+/** 未保存改动项数（与提交逻辑共用同一份 diff，避免"提示有改动但保存说没改动"） */
+const changedCount = computed(() =>
+  form.value && initial.value ? Object.keys(buildParamsPayload(form.value, initial.value)).length : 0,
+)
+
+function applyConfig(data) {
+  form.value = JSON.parse(JSON.stringify(data)) // 深拷贝:对象字段(限流)独立引用
+  initial.value = JSON.parse(JSON.stringify(data))
+}
 
 async function load() {
   loading.value = true
   loadFailed.value = false
   try {
-    const d = await getParams()
-    form.value = JSON.parse(JSON.stringify(d)) // 深拷贝:对象字段(限流)独立引用
-    initial.value = JSON.parse(JSON.stringify(d))
+    applyConfig(await getParams())
   } catch {
     loadFailed.value = true
   } finally {
     loading.value = false
+  }
+}
+
+/** 档位排序：按秒数升序，「永久」(0) 固定放最后 */
+function sortTtlOptions() {
+  const list = form.value.ttlOptions
+  list.sort((a, b) => (a === 0 ? Number.MAX_SAFE_INTEGER : a) - (b === 0 ? Number.MAX_SAFE_INTEGER : b))
+}
+
+function addTtlOption() {
+  const hours = Number(newTtlHours.value)
+  if (!Number.isFinite(hours) || hours <= 0) {
+    ElMessage.warning('请输入大于 0 的小时数')
+    return
+  }
+  const seconds = Math.round(hours * 3600)
+  if (form.value.ttlOptions.includes(seconds)) {
+    ElMessage.warning('该档位已存在')
+    return
+  }
+  if (form.value.ttlOptions.length >= 5) {
+    ElMessage.warning('最多 5 个 TTL 档位')
+    return
+  }
+  form.value.ttlOptions.push(seconds)
+  sortTtlOptions()
+}
+
+function addPermanentOption() {
+  if (form.value.ttlOptions.includes(0)) return
+  if (form.value.ttlOptions.length >= 5) {
+    ElMessage.warning('最多 5 个 TTL 档位')
+    return
+  }
+  form.value.ttlOptions.push(0)
+  sortTtlOptions()
+}
+
+function removeTtlOption(index) {
+  const value = form.value.ttlOptions[index]
+  if (form.value.ttlOptions.length <= 1) {
+    ElMessage.warning('至少保留一个 TTL 档位')
+    return
+  }
+  if (value === form.value.defaultTtl) {
+    ElMessage.warning('该档位是默认 TTL，请先修改默认 TTL 再移除')
+    return
+  }
+  form.value.ttlOptions.splice(index, 1)
+}
+
+function undoChanges() {
+  if (!initial.value) return
+  applyConfig(initial.value)
+  ElMessage.info('已撤销未保存的改动')
+}
+
+async function resetDefaults() {
+  try {
+    await ElMessageBox.confirm(
+      '将 TTL 档位、默认 TTL、各项限流与 AI 阈值恢复为「本机启动时」的默认值（来自 yml）。确认继续？',
+      '恢复默认参数',
+      { type: 'warning', confirmButtonText: '恢复默认', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  resetting.value = true
+  try {
+    const res = await resetParams()
+    if (res?.after) {
+      applyConfig(res.after)
+    } else {
+      await load()
+    }
+    ElMessage.success('已恢复默认参数')
+  } finally {
+    resetting.value = false
   }
 }
 
@@ -273,9 +402,14 @@ async function save() {
   }
   saving.value = true
   try {
-    await updateParams(payload)
+    // 后端返回 {before, after}：直接用 after 刷新，避免再发一次 GET（也避免读到别人刚改的值）
+    const res = await updateParams(payload)
+    if (res?.after) {
+      applyConfig(res.after)
+    } else {
+      await load()
+    }
     ElMessage.success('参数已生效')
-    await load()
   } finally {
     saving.value = false
   }
@@ -500,6 +634,85 @@ onMounted(load)
   font-size: 12px;
 }
 
+/* 可编辑档位：胶囊内带一个极轻的移除按钮 */
+.chip-editable {
+  gap: 6px;
+  padding-right: 4px;
+  border: 1px solid #e8ecf3;
+  background: #fff;
+}
+
+.chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #a4adbb;
+  font-size: 13px;
+  line-height: 1;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.chip-remove:hover:not(:disabled) {
+  background: #fdf0ef;
+  color: #c9655f;
+}
+
+.chip-remove:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
+.chip.is-missing {
+  background: #fdf4e7;
+  color: #b3771f;
+}
+
+.ttl-add-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 12px;
+}
+
+.ttl-hours {
+  width: 110px;
+}
+
+.ttl-add-unit {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+.ttl-add-btn {
+  height: 32px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+.ttl-add-btn:hover,
+.ttl-add-btn:focus {
+  border-color: #cfd7e3;
+  color: var(--brand);
+  background: #fafbfc;
+}
+
+.ttl-add-hint {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
 /* ===== 保存条：右对齐，不铺满 ===== */
 .save-bar {
   display: flex;
@@ -518,6 +731,13 @@ onMounted(load)
   font-size: 12px;
   line-height: 1.6;
   color: var(--ink-3);
+}
+
+.save-actions {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 10px;
 }
 
 /* ===== 按钮 ===== */
@@ -572,6 +792,10 @@ onMounted(load)
     flex-direction: column;
     align-items: stretch;
     gap: 10px;
+  }
+
+  .save-actions {
+    justify-content: flex-end;
   }
 }
 </style>

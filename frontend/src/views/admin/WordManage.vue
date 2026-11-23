@@ -3,11 +3,11 @@
     <!-- 筛选 + 新增 -->
     <div class="toolbar">
       <el-input v-model.trim="filters.keyword" placeholder="词条关键词" clearable class="toolbar-item" style="width: 160px" @keyup.enter="reload" @clear="reload" />
-      <el-select v-model="filters.category" class="toolbar-item" style="width: 120px" @change="reload">
+      <el-select v-model="filters.category" class="toolbar-item" style="width: 120px" placeholder="全部分类" @change="reload">
         <el-option value="" label="全部分类" />
         <el-option v-for="(name, code) in categoryNames" :key="code" :value="code" :label="name" />
       </el-select>
-      <el-select v-model="filters.action" class="toolbar-item" style="width: 120px" @change="reload">
+      <el-select v-model="filters.action" class="toolbar-item" style="width: 120px" placeholder="全部动作" @change="reload">
         <el-option value="" label="全部动作" />
         <el-option value="log" label="log 记录" />
         <el-option value="replace" label="replace 打码" />
@@ -15,7 +15,7 @@
         <el-option value="reject" label="reject 拒绝" />
       </el-select>
       <!-- 阶段四 deferred 收口:启用状态筛选(契约 GET /words 支持 enabled 参数) -->
-      <el-select v-model="filters.enabled" class="toolbar-item" style="width: 110px" @change="reload">
+      <el-select v-model="filters.enabled" class="toolbar-item" style="width: 110px" placeholder="全部状态" @change="reload">
         <el-option value="" label="全部状态" />
         <el-option value="true" label="启用" />
         <el-option value="false" label="停用" />

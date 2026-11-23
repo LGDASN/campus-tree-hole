@@ -2,7 +2,7 @@
   <div class="ttl-picker">
     <div class="ttl-options">
       <button
-        v-for="opt in TTL_OPTIONS"
+        v-for="opt in options"
         :key="opt.value"
         type="button"
         class="ttl-option tap-target"
@@ -17,13 +17,27 @@
 </template>
 
 <script setup>
+import { computed, onMounted } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { TTL_OPTIONS, ttlNeedsConfirm } from '@/utils/ttlOptions'
+import { TTL_OPTIONS, ttlLabelOf, ttlNeedsConfirm } from '@/utils/ttlOptions'
+import { useConfigStore } from '@/stores/config'
 
 const props = defineProps({
   modelValue: { type: Number, default: null },
 })
 const emit = defineEmits(['update:modelValue'])
+
+const configStore = useConfigStore()
+
+// ⭐ 档位来自公开配置（管理员在参数中心维护）；拿不到时回退到内置档位
+const options = computed(() => {
+  const values = configStore.ttlOptions?.length
+    ? configStore.ttlOptions
+    : TTL_OPTIONS.map((o) => o.value)
+  return values.map((value) => ({ value, label: ttlLabelOf(value) }))
+})
+
+onMounted(() => configStore.load())
 
 async function choose(opt) {
   if (ttlNeedsConfirm(opt.value)) {

@@ -5,7 +5,16 @@ vi.mock('@/utils/request', () => ({
 }))
 
 import request from '@/utils/request'
-import { getOperationLogs, getAdminUsers, getParams, updateParams, updateUserStatus } from './admin'
+import {
+  exportOperationLogs,
+  getAdminUsers,
+  getOperationLogActions,
+  getOperationLogs,
+  getParams,
+  resetParams,
+  updateParams,
+  updateUserStatus,
+} from './admin'
 
 describe('api/admin', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -33,5 +42,21 @@ describe('api/admin', () => {
   it('updateParams 走 PUT /admin/params(部分更新)', async () => {
     await updateParams({ defaultTtl: 604800 })
     expect(request.put).toHaveBeenCalledWith('/admin/params', { defaultTtl: 604800 })
+  })
+
+  it('resetParams 走 POST /admin/params/reset', async () => {
+    await resetParams()
+    expect(request.post).toHaveBeenCalledWith('/admin/params/reset')
+  })
+
+  it('getOperationLogActions 走 GET /admin/operation-logs/actions', async () => {
+    await getOperationLogActions()
+    expect(request.get).toHaveBeenCalledWith('/admin/operation-logs/actions')
+  })
+
+  it('exportOperationLogs 携带与列表一致的筛选参数', async () => {
+    const params = { action: 'EDIT_PARAM', startTime: '2026-11-01T00:00:00.000Z' }
+    await exportOperationLogs(params)
+    expect(request.get).toHaveBeenCalledWith('/admin/operation-logs/export', { params })
   })
 })

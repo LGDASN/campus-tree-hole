@@ -10,6 +10,8 @@ export function validateParams({ ttlOptions, defaultTtl }) {
   const errors = []
   if (ttlOptions != null) {
     if (!ttlOptions.includes(0)) errors.push('TTL 档位必须包含 0(永久)')
+    if (new Set(ttlOptions).size !== ttlOptions.length) errors.push('TTL 档位不能重复')
+    if (ttlOptions.length > 5) errors.push('TTL 档位最多 5 个')
     if (defaultTtl != null && !ttlOptions.includes(defaultTtl)) errors.push('默认 TTL 必须属于 TTL 档位')
   }
   return errors

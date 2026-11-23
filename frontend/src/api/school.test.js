@@ -5,7 +5,14 @@ vi.mock('@/utils/request', () => ({
 }))
 
 import request from '@/utils/request'
-import { getSchools, getAdminSchools, createSchool, updateSchoolStatus } from './school'
+import {
+  createSchool,
+  deleteSchool,
+  getAdminSchools,
+  getSchools,
+  updateSchool,
+  updateSchoolStatus,
+} from './school'
 
 describe('api/school', () => {
   beforeEach(() => vi.clearAllMocks())
@@ -30,5 +37,17 @@ describe('api/school', () => {
     const data = { enabled: false, reason: '本学期不再招生' }
     await updateSchoolStatus(5, data)
     expect(request.put).toHaveBeenCalledWith('/admin/schools/5/status', data)
+  })
+
+  it('updateSchool 改名走 PUT /admin/schools/{id}', async () => {
+    const data = { name: '新校名', reason: '更正校名' }
+    await updateSchool(5, data)
+    expect(request.put).toHaveBeenCalledWith('/admin/schools/5', data)
+  })
+
+  it('deleteSchool 用 DELETE 且把理由放进 data', async () => {
+    const data = { reason: '学校已停办' }
+    await deleteSchool(5, data)
+    expect(request.delete).toHaveBeenCalledWith('/admin/schools/5', { data })
   })
 })
