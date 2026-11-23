@@ -123,7 +123,7 @@ public class AiAuditAsyncService {
             //    ≥ 0.9 视为"不能等"，发布后立即限制，并保留任务供**复核**。
             //    ⚠️ 自动处置失败不能影响已经落库的识别结果与任务（内层再 catch）。
             if (properties.isAutoBlockEnabled()
-                    && result.riskScore() >= properties.getAutoBlockThreshold()) {
+                    && result.riskScore() >= properties.effectiveAutoBlockThreshold()) {
                 try {
                     boolean blocked = auditService.autoBlockByAi(
                             targetType, targetId, result.riskScore());

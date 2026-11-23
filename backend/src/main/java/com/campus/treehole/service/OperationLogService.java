@@ -61,4 +61,31 @@ public interface OperationLogService {
             Long operatorId, String action, String targetType, Long targetId,
             java.time.LocalDateTime startTime, java.time.LocalDateTime endTime,
             Integer page, Integer size);
+
+    // ==================================================================================
+    //  导出与筛选项（只读）
+    // ==================================================================================
+
+    /**
+     * 按当前筛选条件导出 CSV —— {@code GET /admin/operation-logs/export}。
+     *
+     * <p><b>⭐ 导出沿用与列表完全相同的筛选条件</b>：否则管理员看到的列表与下载的文件
+     * 对不上，却无法判断是哪一边错了 —— 这在审计场景里是不可接受的。
+     *
+     * <p>单次上限 {@value #EXPORT_MAX} 条（超出置 {@code truncated=true}）。
+     * 导出是只读操作，<b>不写库、不提供删除入口</b>。
+     */
+    com.campus.treehole.dto.response.OperationLogExportResponse exportLogs(
+            Long operatorId, String action, String targetType, Long targetId,
+            java.time.LocalDateTime startTime, java.time.LocalDateTime endTime);
+
+    /**
+     * 日志中出现过的操作类型（含条数）—— {@code GET /admin/operation-logs/actions}。
+     *
+     * <p>前端筛选项由此动态生成，避免"新增了操作类型但筛不到"的静默缺陷。
+     */
+    java.util.List<com.campus.treehole.dto.response.OperationLogActionResponse> listActions();
+
+    /** 单次导出行数上限（CSV 文本随响应下发，必须有上限） */
+    int EXPORT_MAX = 10000;
 }

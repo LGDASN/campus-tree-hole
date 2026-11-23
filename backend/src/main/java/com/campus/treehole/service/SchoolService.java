@@ -1,10 +1,13 @@
 package com.campus.treehole.service;
 
 import com.campus.treehole.dto.request.SchoolCreateRequest;
+import com.campus.treehole.dto.request.SchoolDeleteRequest;
 import com.campus.treehole.dto.request.SchoolStatusRequest;
+import com.campus.treehole.dto.request.SchoolUpdateRequest;
 import com.campus.treehole.dto.response.AdminSchoolResponse;
 import com.campus.treehole.dto.response.SchoolCreateResponse;
 import com.campus.treehole.dto.response.SchoolResponse;
+import com.campus.treehole.dto.response.SchoolUpdateResponse;
 
 import java.util.List;
 
@@ -76,4 +79,28 @@ public interface SchoolService {
      *         {@code 10004} 学校不存在 · {@code 10001} 不允许停用最后一所启用中的学校
      */
     void updateStatus(Long id, SchoolStatusRequest request);
+
+    /**
+     * 修改学校名称 —— 对应 {@code PUT /admin/schools/{id}}（管理端）。
+     *
+     * <p><b>⭐⭐ 只允许改"没有用户与帖子"的学校</b>：
+     * {@code user.school} / {@code post.school} 存的是名称字符串而不是外键，
+     * 改名会让历史数据指向一个不存在的学校名（不报错，但筛选/统计会静默错位）。
+     * 对已在使用的学校，正确做法是新增一所并停用旧的。
+     *
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 学校不存在 · {@code 10001} 名称重复 / 已被引用
+     */
+    SchoolUpdateResponse updateName(Long id, SchoolUpdateRequest request);
+
+    /**
+     * 删除学校 —— 对应 {@code DELETE /admin/schools/{id}}（管理端）。
+     *
+     * <p><b>⭐⭐ 只允许删除"没有任何用户与帖子"的学校</b>，且不能删掉最后一所启用中的学校。
+     * 对仍在使用的学校，停用即等效且可恢复。
+     *
+     * @throws com.campus.treehole.common.exception.BizException
+     *         {@code 10004} 学校不存在 · {@code 10001} 仍被引用 / 是最后一所启用学校
+     */
+    SchoolUpdateResponse deleteSchool(Long id, SchoolDeleteRequest request);
 }

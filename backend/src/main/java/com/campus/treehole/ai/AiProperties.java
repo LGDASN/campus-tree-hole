@@ -1,8 +1,12 @@
 package com.campus.treehole.ai;
 
+import jakarta.annotation.PostConstruct;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * AI 服务配置 —— 绑定 {@code treehole.ai.*}（见 application.yml）。
@@ -136,6 +140,97 @@ public class AiProperties {
      * 持久化需要新增配置表（本次未做，已如实记录在接口文档）。
      */
     private java.util.List<String> fallbackTemplates = new java.util.ArrayList<>();
+
+    /**
+     * 启动时的默认值快照 —— 供管理端「恢复默认配置」使用。
+     *
+     * <p><b>⭐ 为什么不直接写一份新的默认值常量</b>：默认值来自
+     * {@code application.yml} / {@code application-local.yml}，写成 Java 常量等于
+     * <b>在代码里再维护一份</b>，迟早和配置文件不一致。这里在 Bean 初始化完成后抄一份，
+     * 之后无论管理端怎么改，都能准确回到"这台机器启动时的配置"。
+     */
+    private transient Defaults defaults;
+
+    /** 记录"同一个进程内、配置被第一次读取时"的初值 */
+    @PostConstruct
+    void captureDefaults() {
+        if (defaults == null) {
+            defaults = new Defaults(this);
+        }
+    }
+
+    /** 恢复为启动时的默认配置（仅内存，重启后本来也会回到 yml 值） */
+    public void resetToDefaults() {
+        Defaults d = defaults;
+        if (d == null) {
+            return;
+        }
+        this.auditEnabled = d.auditEnabled;
+        this.auditThreshold = d.auditThreshold;
+        this.auditTimeoutMs = d.auditTimeoutMs;
+        this.auditMaxTokens = d.auditMaxTokens;
+        this.autoBlockEnabled = d.autoBlockEnabled;
+        this.autoBlockThreshold = d.autoBlockThreshold;
+        this.replyEnabled = d.replyEnabled;
+        this.replyTimeoutMs = d.replyTimeoutMs;
+        this.replyMaxTokens = d.replyMaxTokens;
+        this.replyDailyLimit = d.replyDailyLimit;
+        this.fallbackTemplates = new ArrayList<>(d.fallbackTemplates);
+    }
+
+    /** 仅恢复审核阈值（参数中心的「恢复默认」用它，避免把 AI 其它开关一起重置） */
+    public void resetAuditThresholdToDefault() {
+        if (defaults != null) {
+            this.auditThreshold = defaults.auditThreshold;
+        }
+    }
+
+    /** 启动时的审核阈值（参数中心「恢复默认」需要） */
+    public double defaultAuditThreshold() {
+        return defaults == null ? auditThreshold : defaults.auditThreshold;
+    }
+
+    /** 默认值快照（不可变拷贝；不参与 JSON 序列化） */
+    private static final class Defaults {
+        private final boolean auditEnabled;
+        private final double auditThreshold;
+        private final int auditTimeoutMs;
+        private final int auditMaxTokens;
+        private final boolean autoBlockEnabled;
+        private final double autoBlockThreshold;
+        private final boolean replyEnabled;
+        private final int replyTimeoutMs;
+        private final int replyMaxTokens;
+        private final int replyDailyLimit;
+        private final List<String> fallbackTemplates;
+
+        private Defaults(AiProperties p) {
+            this.auditEnabled = p.auditEnabled;
+            this.auditThreshold = p.auditThreshold;
+            this.auditTimeoutMs = p.auditTimeoutMs;
+            this.auditMaxTokens = p.auditMaxTokens;
+            this.autoBlockEnabled = p.autoBlockEnabled;
+            this.autoBlockThreshold = p.autoBlockThreshold;
+            this.replyEnabled = p.replyEnabled;
+            this.replyTimeoutMs = p.replyTimeoutMs;
+            this.replyMaxTokens = p.replyMaxTokens;
+            this.replyDailyLimit = p.replyDailyLimit;
+            this.fallbackTemplates = p.fallbackTemplates == null
+                    ? List.of() : new ArrayList<>(p.fallbackTemplates);
+        }
+    }
+
+    /**
+     * 实际生效的自动处置阈值。
+     *
+     * <p><b>⭐ 为什么不在改人工阈值时强行改写 {@code autoBlockThreshold}</b>：
+     * 那会让"改 A 却悄悄改了 B"，审计快照里出现用户没操作过的字段。
+     * 这里用 {@code max(自动阈值, 人工阈值)} 保证「自动处置永远不比人工审核更宽松」，
+     * 配置项本身保持用户填写的原值。
+     */
+    public double effectiveAutoBlockThreshold() {
+        return Math.max(autoBlockThreshold, auditThreshold);
+    }
 
     /** 是否已配置 API Key（测试与业务层判断"是否真的去调 AI"的依据） */
     public boolean hasApiKey() {

@@ -2,6 +2,10 @@ package com.campus.treehole.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.campus.treehole.entity.OperationLog;
+import org.apache.ibatis.annotations.Select;
+
+import java.util.List;
+import java.util.Map;
 
 /**
  * 操作审计日志 Mapper —— 继承 MyBatis-Plus {@link BaseMapper}。
@@ -22,4 +26,18 @@ import com.campus.treehole.entity.OperationLog;
  * 日志长期保留，若抄了内容全文，等于内容"删了还在"，与 TTL 销毁机制直接冲突。
  */
 public interface OperationLogMapper extends BaseMapper<OperationLog> {
+
+    /**
+     * 聚合日志里真实出现过的操作类型与条数。
+     *
+     * <p><b>⭐ 为什么用显式 {@code @Select} 而不是 {@code QueryWrapper.groupBy}</b>：
+     * 本项目实测 MyBatis-Plus 的 groupBy 返回结构不可靠（见
+     * {@code UserMapper.countGroupBySchool} 的注释），而筛选下拉框一旦读错，
+     * 表现是"筛选项少了"——<b>不报错，但审计时查不到东西</b>。
+     *
+     * <p>⚠️ 只读聚合，不改变"日志只增不删"的约束。
+     */
+    @Select("SELECT action, COUNT(*) AS cnt FROM operation_log "
+            + "GROUP BY action ORDER BY cnt DESC, action ASC")
+    List<Map<String, Object>> countByAction();
 }

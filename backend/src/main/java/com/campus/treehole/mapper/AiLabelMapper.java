@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.campus.treehole.entity.AiLabel;
 import org.apache.ibatis.annotations.Insert;
 import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 import java.math.BigDecimal;
 
 /**
@@ -63,4 +64,14 @@ public interface AiLabelMapper extends BaseMapper<AiLabel> {
                @Param("riskScore") BigDecimal riskScore,
                @Param("labelsJson") String labelsJson,
                @Param("emotionGuess") String emotionGuess);
+
+    /**
+     * 平均风险分 —— 供管理端 AI 配置页展示（{@code GET /ai/config/stats}）。
+     *
+     * <p><b>⭐ 用一条聚合查询而不是取全表到内存里算</b>：
+     * {@code ai_label} 会随发帖量持续增长，把整表捞出来再求平均是典型的写法错误。
+     * 表为空时返回 {@code null}，由调用方转成 0。
+     */
+    @Select("SELECT AVG(risk_score) FROM ai_label")
+    BigDecimal avgRiskScore();
 }

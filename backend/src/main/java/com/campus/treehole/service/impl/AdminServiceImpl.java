@@ -359,6 +359,21 @@ public class AdminServiceImpl implements AdminService {
                 throw new BizException(ErrorCode.PARAM_ERROR,
                         "TTL 档位必须包含 0（永久）—— 否则用户无法选择「永久保留」");
             }
+            // ⭐ 档位不允许重复：重复项会让发布页出现两个一模一样的按钮，
+            //    选中逻辑也会指向前一个，属于"看着能用、其实很怪"的状态
+            if (new java.util.LinkedHashSet<>(options).size() != options.size()) {
+                throw new BizException(ErrorCode.PARAM_ERROR, "TTL 档位不能重复");
+            }
+            // ⭐⭐⭐ 改档位时也要检查"当前默认值是否还在档位里"：
+            //     只改档位、不传 defaultTtl 时若把默认值删掉，发布页会选不中默认值。
+            //     必须在写入前校验 —— 否则校验失败时配置已经被改坏了一半。
+            int targetDefault = request.getDefaultTtl() != null
+                    ? request.getDefaultTtl() : params.getDefaultTtl();
+            if (!options.contains(targetDefault)) {
+                throw new BizException(ErrorCode.PARAM_ERROR,
+                        "默认 TTL(" + targetDefault + ") 必须属于新的 TTL 档位：" + options
+                                + "；请同时修改默认值");
+            }
             params.setTtlOptions(new ArrayList<>(options));
         }
 
@@ -390,6 +405,24 @@ public class AdminServiceImpl implements AdminService {
 
         com.campus.treehole.dto.response.ParamConfigResponse after = currentParams();
         log.info("系统参数已更新：defaultTtl={}, postPerHour={}, aiThreshold={}",
+                after.getDefaultTtl(), after.getPostRateLimit().getPerHour(), after.getAiAuditThreshold());
+
+        com.campus.treehole.dto.response.ParamConfigUpdateResponse resp =
+                new com.campus.treehole.dto.response.ParamConfigUpdateResponse();
+        resp.setBefore(before);
+        resp.setAfter(after);
+        return resp;
+    }
+
+    @Override
+    public com.campus.treehole.dto.response.ParamConfigUpdateResponse resetParams() {
+        com.campus.treehole.dto.response.ParamConfigResponse before = currentParams();
+        // ⭐ 全站参数回启动快照；AI 阈值与 AI 配置同源，只恢复阈值本身，
+        //    不把「自动处置 / 回复」等 AI 能力开关一起改掉（那是 AI 配置页的职责）
+        params.resetToDefaults();
+        aiProperties.resetAuditThresholdToDefault();
+        com.campus.treehole.dto.response.ParamConfigResponse after = currentParams();
+        log.info("系统参数已恢复默认：defaultTtl={}, postPerHour={}, aiThreshold={}",
                 after.getDefaultTtl(), after.getPostRateLimit().getPerHour(), after.getAiAuditThreshold());
 
         com.campus.treehole.dto.response.ParamConfigUpdateResponse resp =

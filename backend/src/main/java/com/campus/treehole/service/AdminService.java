@@ -85,4 +85,14 @@ public interface AdminService {
      */
     com.campus.treehole.dto.response.ParamConfigUpdateResponse updateParams(
             com.campus.treehole.dto.request.ParamConfigRequest request);
+
+    /**
+     * 恢复默认系统参数 —— {@code POST /admin/params/reset}。
+     *
+     * <p>默认值来自启动快照（yml），TTL 档位 / 默认 TTL / 各项限流一次性回到初始值；
+     * AI 审核阈值也恢复为启动值（它与 AI 配置同源）。
+     *
+     * <p><b>⭐ 必须记 {@code EDIT_PARAM} 前后快照</b>：恢复默认同样是影响全站的操作。
+     */
+    com.campus.treehole.dto.response.ParamConfigUpdateResponse resetParams();
 }

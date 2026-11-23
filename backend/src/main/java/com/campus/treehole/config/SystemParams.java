@@ -1,5 +1,6 @@
 package com.campus.treehole.config;
 
+import jakarta.annotation.PostConstruct;
 import lombok.Data;
 import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.stereotype.Component;
@@ -71,6 +72,62 @@ public class SystemParams {
 
     /** 身份"换一个"频率限制 */
     private Limit regenerateLimit = new Limit(20, null);
+
+    /**
+     * 启动时的默认值快照 —— 管理端「恢复默认参数」用。
+     *
+     * <p>默认值来自 {@code application.yml}，<b>不在代码里再写一份常量</b>：
+     * 两处默认值迟早会不一致，而"恢复默认后行为仍不对"是最难排查的一类问题。
+     */
+    private transient Defaults defaults;
+
+    @PostConstruct
+    void captureDefaults() {
+        if (defaults == null) {
+            defaults = new Defaults(this);
+        }
+    }
+
+    /** 恢复为启动时的默认参数（内存值；重启本来也会回到 yml 值） */
+    public void resetToDefaults() {
+        Defaults d = defaults;
+        if (d == null) {
+            return;
+        }
+        this.ttlOptions = new ArrayList<>(d.ttlOptions);
+        this.defaultTtl = d.defaultTtl;
+        this.postRateLimit = new Limit(d.postPerHour, d.postPerDay);
+        this.commentRateLimit = new Limit(d.commentPerHour, null);
+        this.reportRateLimit = new Limit(d.reportPerHour, null);
+        this.searchRateLimit = new Limit(d.searchPerHour, null);
+        this.uploadRateLimit = new Limit(d.uploadPerHour, null);
+        this.regenerateLimit = new Limit(d.regeneratePerHour, null);
+    }
+
+    /** 默认值快照（只读拷贝） */
+    private static final class Defaults {
+        private final List<Integer> ttlOptions;
+        private final int defaultTtl;
+        private final int postPerHour;
+        private final Integer postPerDay;
+        private final int commentPerHour;
+        private final int reportPerHour;
+        private final int searchPerHour;
+        private final int uploadPerHour;
+        private final int regeneratePerHour;
+
+        private Defaults(SystemParams p) {
+            this.ttlOptions = new ArrayList<>(p.ttlOptions);
+            this.defaultTtl = p.defaultTtl;
+            this.postPerHour = p.postRateLimit.getPerHour();
+            this.postPerDay = p.postRateLimit.getPerDay();
+            this.commentPerHour = p.commentRateLimit.getPerHour();
+            this.reportPerHour = p.reportRateLimit.getPerHour();
+            this.searchPerHour = p.searchRateLimit.getPerHour();
+            this.uploadPerHour = p.uploadRateLimit.getPerHour();
+            this.regeneratePerHour = p.regenerateLimit.getPerHour();
+        }
+    }
 
     /**
      * 频率限制值。

@@ -59,6 +59,20 @@ public class AiConfigRequest {
     @Max(value = 10000, message = "auditTimeoutMs 不能大于 10000")
     private Integer auditTimeoutMs;
 
+    /** AI 自动处置开关（不传 = 不改）。关闭后只建人工任务，内容保持可见。 */
+    private Boolean autoBlockEnabled;
+
+    /**
+     * 自动处置阈值（0.1~1.0）。
+     *
+     * <p><b>⭐⭐ 必须 ≥ {@code auditThreshold}</b>：这条跨字段约束在
+     * {@code AiServiceImpl.updateConfig} 里校验 —— 两档阈值分别表示
+     * "多可疑要请人看"与"多严重不能等"，自动处置门槛更低会让可疑内容直接被屏蔽。
+     */
+    @DecimalMin(value = "0.1", message = "autoBlockThreshold 不能小于 0.1")
+    @DecimalMax(value = "1.0", message = "autoBlockThreshold 不能大于 1.0")
+    private BigDecimal autoBlockThreshold;
+
     /** AI 暖心回复总开关（不传 = 不改） */
     private Boolean replyEnabled;
 

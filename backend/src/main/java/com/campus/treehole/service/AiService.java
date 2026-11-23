@@ -86,4 +86,40 @@ public interface AiService {
      */
     com.campus.treehole.dto.response.AiConfigUpdateResponse updateConfig(
             com.campus.treehole.dto.request.AiConfigRequest request);
+
+    /**
+     * 恢复为启动时的默认 AI 配置 —— {@code POST /ai/config/reset}。
+     *
+     * <p>默认值来自 {@code application.yml / application-local.yml} 的启动快照，
+     * 不是代码里另写一份常量。<b>改错阈值后的"后悔药"必须是真的</b>，
+     * 否则管理员只能靠记忆逐项改回去。
+     */
+    com.campus.treehole.dto.response.AiConfigUpdateResponse resetConfig();
+
+    /**
+     * AI 运行统计 —— {@code GET /ai/config/stats}。
+     *
+     * <p>识别总量、今日量、转人工量、误判率、平均风险分、回复量，
+     * 全部由数据库实时聚合（{@code ai_label} / {@code ai_reply}）。
+     */
+    com.campus.treehole.dto.response.AiConfigStatsResponse getConfigStats();
+
+    /**
+     * AI 连通性自检 —— {@code POST /ai/config/test}。
+     *
+     * <p><b>真实发起一次极小的模型调用</b>并测量往返耗时；
+     * 未配置 Key / 网络不通 / 额度耗尽都如实返回失败原因，绝不假装成功。
+     */
+    com.campus.treehole.dto.response.AiConfigTestResponse testConnection();
+
+    /**
+     * 内容识别试跑 —— {@code POST /ai/test-audit}。
+     *
+     * <p>用当前配置对一段文本做识别，返回风险分、标签、情绪，
+     * 以及"是否达到人工阈值 / 自动处置阈值"——让管理员在改阈值前先看到效果。
+     *
+     * @param text 待检文本（1~2000 字）
+     * @throws com.campus.treehole.common.exception.BizException {@code 10001} 文本为空或超长
+     */
+    com.campus.treehole.dto.response.AiAuditTestResponse testAudit(String text);
 }

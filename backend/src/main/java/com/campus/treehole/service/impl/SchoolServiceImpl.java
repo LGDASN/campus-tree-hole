@@ -5,10 +5,13 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
 import com.campus.treehole.dto.request.SchoolCreateRequest;
+import com.campus.treehole.dto.request.SchoolDeleteRequest;
 import com.campus.treehole.dto.request.SchoolStatusRequest;
+import com.campus.treehole.dto.request.SchoolUpdateRequest;
 import com.campus.treehole.dto.response.AdminSchoolResponse;
 import com.campus.treehole.dto.response.SchoolCreateResponse;
 import com.campus.treehole.dto.response.SchoolResponse;
+import com.campus.treehole.dto.response.SchoolUpdateResponse;
 import com.campus.treehole.entity.Post;
 import com.campus.treehole.entity.School;
 import com.campus.treehole.entity.User;
@@ -302,5 +305,113 @@ public class SchoolServiceImpl implements SchoolService {
         log.info("学校状态已更新：id={}, name={}, {} → {}, reason={}",
                 id, school.getName(), current ? "启用" : "停用", target ? "启用" : "停用",
                 request.getReason());
+    }
+
+    /**
+     * 修改学校名称 —— {@code PUT /admin/schools/{id}}。
+     *
+     * <p><b>⭐⭐ 最关键的约束：已被引用的学校不许改名</b>。
+     * {@code user.school} / {@code post.school} 存的是名称字符串（数据库设计的历史取舍），
+     * 改名后这些历史数据会指向一个不存在的名字。<b>这类问题不报错</b>，
+     * 只会在"按学校筛选用户/帖子"时静默对不上 —— 所以必须在入口拦住。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public SchoolUpdateResponse updateName(Long id, SchoolUpdateRequest request) {
+        School school = schoolMapper.selectById(id);
+        if (school == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "学校不存在");
+        }
+
+        String newName = request.getName().trim();
+        boolean enabled = school.getEnabled() != null && school.getEnabled() == ENABLED;
+        if (newName.equals(school.getName())) {
+            // 幂等：改成同一个名字不报错，也不写库（避免无意义的 updated_at 变更）
+            log.info("学校名称未变化（幂等）：id={}, name={}", id, newName);
+            return new SchoolUpdateResponse(id, school.getName(), enabled);
+        }
+
+        Long dup = schoolMapper.selectCount(new LambdaQueryWrapper<School>()
+                .eq(School::getName, newName)
+                .ne(School::getId, id));
+        if (dup != null && dup > 0) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "该学校名称已存在");
+        }
+
+        long users = countUsersOf(school.getName());
+        long posts = countPostsOf(school.getName());
+        if (users > 0 || posts > 0) {
+            throw new BizException(ErrorCode.PARAM_ERROR,
+                    "该校已被 " + users + " 名用户、 " + posts + " 条帖子引用，不能改名（会破坏历史数据）；"
+                            + "请改为新增学校并停用旧学校");
+        }
+
+        School update = new School();
+        update.setId(id);
+        update.setName(newName);
+        try {
+            schoolMapper.updateById(update);
+        } catch (DuplicateKeyException e) {
+            // ⭐ 并发兜底：两个管理员同时改成同一个名字，由 uk_school_name 拦住
+            log.warn("并发重复改名被唯一索引拦截：id={}, name={}", id, newName);
+            throw new BizException(ErrorCode.PARAM_ERROR, "该学校名称已存在");
+        }
+        log.info("学校名称已更新：id={}, {} → {}, reason={}",
+                id, school.getName(), newName, request.getReason());
+        return new SchoolUpdateResponse(id, newName, enabled);
+    }
+
+    /**
+     * 删除学校 —— {@code DELETE /admin/schools/{id}}。
+     *
+     * <p><b>⭐⭐ 只删"空学校"</b>：仍被用户/帖子引用的学校，删除会让历史数据指向不存在的名字。
+     * 对这类学校，正确操作是<b>停用</b>（可恢复、不动存量数据）。
+     *
+     * <p><b>⭐⭐ 也不允许删掉最后一所启用中的学校</b>：白名单为空会让所有注册被拒。
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public SchoolUpdateResponse deleteSchool(Long id, SchoolDeleteRequest request) {
+        School school = schoolMapper.selectById(id);
+        if (school == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "学校不存在");
+        }
+
+        boolean enabled = school.getEnabled() != null && school.getEnabled() == ENABLED;
+        long users = countUsersOf(school.getName());
+        long posts = countPostsOf(school.getName());
+        if (users > 0 || posts > 0) {
+            throw new BizException(ErrorCode.PARAM_ERROR,
+                    "该校仍有 " + users + " 名用户、 " + posts + " 条帖子，不能删除；"
+                            + "请改为停用（可恢复，且不影响存量数据）");
+        }
+
+        if (enabled) {
+            Long enabledCount = schoolMapper.selectCount(new LambdaQueryWrapper<School>()
+                    .eq(School::getEnabled, ENABLED));
+            long remaining = (enabledCount == null ? 0 : enabledCount) - 1;
+            if (remaining < 1) {
+                throw new BizException(ErrorCode.PARAM_ERROR,
+                        "不允许删除最后一所启用中的学校（否则所有注册都会被拒）；请先新增其他学校");
+            }
+        }
+
+        schoolMapper.deleteById(id);
+        log.info("学校已删除：id={}, name={}, reason={}", id, school.getName(), request.getReason());
+        return new SchoolUpdateResponse(id, school.getName(), enabled);
+    }
+
+    /** 该校已注册用户数（名称精确匹配） */
+    private long countUsersOf(String name) {
+        Long cnt = userMapper.selectCount(new LambdaQueryWrapper<User>()
+                .eq(User::getSchool, name));
+        return cnt == null ? 0L : cnt;
+    }
+
+    /** 该校当前可见帖子数（{@code @TableLogic} 自动排除已删除帖子） */
+    private long countPostsOf(String name) {
+        Long cnt = postMapper.selectCount(new LambdaQueryWrapper<Post>()
+                .eq(Post::getSchool, name));
+        return cnt == null ? 0L : cnt;
     }
 }

@@ -103,9 +103,11 @@ public class PostServiceImpl implements PostService {
     private static final int POST_LIMIT_PER_HOUR = 10;
     private static final int POST_LIMIT_PER_DAY = 30;
 
-    /** 允许的 TTL 档位（秒）。{@code 0} 表示永久 */
-    private static final Set<Integer> ALLOWED_TTL = Set.of(0, 3600, 21600, 86400, 604800);
-    private static final int DEFAULT_TTL = 86400;
+    /**
+     * ⭐ TTL 档位与默认值<b>不在这里写死</b>，统一读 {@code SystemParams}：
+     * 管理员在参数中心增删档位后，发帖校验必须立刻跟着变 ——
+     * 否则会出现"管理端删了 7 天档位，前端刷新后选不到，但直接调接口仍能提交"的不一致。
+     */
 
     /** 单帖最多图片数 */
     private static final int MAX_IMAGES = 9;
@@ -1771,11 +1773,42 @@ public class PostServiceImpl implements PostService {
         if (ttl == null) {
             return params.getDefaultTtl();
         }
-        if (!ALLOWED_TTL.contains(ttl)) {
+        // ⭐ 读参数中心的档位（可被管理员增删），而不是代码里的固定集合
+        List<Integer> options = params.getTtlOptions();
+        if (!options.contains(ttl)) {
             throw new BizException(ErrorCode.PARAM_ERROR,
-                    "销毁时长只支持 1 小时 / 6 小时 / 24 小时 / 7 天 / 永久");
+                    "销毁时长只支持以下档位：" + ttlOptionsText(options));
         }
         return ttl;
+    }
+
+    /** 把秒数档位渲染成「1 小时 / 24 小时 / 永久」，用于错误提示（管理员改档位后提示也跟着变） */
+    private static String ttlOptionsText(List<Integer> options) {
+        StringBuilder sb = new StringBuilder();
+        for (Integer seconds : options) {
+            if (sb.length() > 0) {
+                sb.append(" / ");
+            }
+            sb.append(ttlLabel(seconds));
+        }
+        return sb.toString();
+    }
+
+    private static String ttlLabel(Integer seconds) {
+        int s = seconds == null ? 0 : seconds;
+        if (s == 0) {
+            return "永久";
+        }
+        if (s % 86400 == 0) {
+            return (s / 86400) + " 天";
+        }
+        if (s % 3600 == 0) {
+            return (s / 3600) + " 小时";
+        }
+        if (s % 60 == 0) {
+            return (s / 60) + " 分钟";
+        }
+        return s + " 秒";
     }
 
     /**

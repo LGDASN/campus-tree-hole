@@ -14,6 +14,7 @@ import com.campus.treehole.entity.Post;
 import com.campus.treehole.mapper.AiLabelMapper;
 import com.campus.treehole.mapper.AnonymousIdentityMapper;
 import com.campus.treehole.mapper.CommentMapper;
+import com.campus.treehole.mapper.AiReplyMapper;
 import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.service.AiService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -23,6 +24,9 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -48,6 +52,12 @@ public class AiServiceImpl implements AiService {
     private final AnonymousIdentityMapper identityMapper;
     private final ObjectMapper objectMapper;
     private final com.campus.treehole.ai.AiProperties aiProperties;
+    /** 真实识别客户端：试跑接口直接调它，走的是与线上完全相同的链路 */
+    private final com.campus.treehole.ai.ContentAuditClient contentAuditClient;
+    /** 底层 chat 调用：连通性自检需要一次真实往返 */
+    private final com.campus.treehole.ai.impl.DeepSeekChatApi deepSeekChatApi;
+    /** 暖心回复统计 */
+    private final AiReplyMapper aiReplyMapper;
 
     private static final int DEFAULT_SIZE = 20;
     private static final int MAX_SIZE = 100;
@@ -303,7 +313,21 @@ public class AiServiceImpl implements AiService {
             com.campus.treehole.dto.request.AiConfigRequest request) {
         com.campus.treehole.dto.response.AiConfigResponse before = currentConfig();
 
-        // ---- 部分更新：只改传了的字段 ----
+        // ---- 0. ⭐ 跨字段校验必须放在任何写入之前 ----
+        //    否则"校验失败时配置已被改了一半"，而管理员看到的是报错，会以为没生效。
+        double targetAudit = request.getAuditThreshold() != null
+                ? request.getAuditThreshold().doubleValue() : aiProperties.getAuditThreshold();
+        double targetAutoBlock = request.getAutoBlockThreshold() != null
+                ? request.getAutoBlockThreshold().doubleValue() : aiProperties.effectiveAutoBlockThreshold();
+        // 只拒绝"用户显式把自动阈值设到人工阈值以下"；只上调人工阈值时不改写自动阈值，
+        // 生效值由 effectiveAutoBlockThreshold() 保证（自动 ≥ 人工）
+        if (request.getAutoBlockThreshold() != null && targetAutoBlock < targetAudit) {
+            throw new BizException(ErrorCode.PARAM_ERROR,
+                    "自动处置阈值(" + targetAutoBlock + ")不能低于人工审核阈值(" + targetAudit
+                            + ") —— 否则「可疑」内容会被直接屏蔽");
+        }
+
+        // ---- 1. 部分更新：只改传了的字段 ----
         if (request.getAuditEnabled() != null) {
             aiProperties.setAuditEnabled(request.getAuditEnabled());
         }
@@ -312,6 +336,12 @@ public class AiServiceImpl implements AiService {
         }
         if (request.getAuditTimeoutMs() != null) {
             aiProperties.setAuditTimeoutMs(request.getAuditTimeoutMs());
+        }
+        if (request.getAutoBlockEnabled() != null) {
+            aiProperties.setAutoBlockEnabled(request.getAutoBlockEnabled());
+        }
+        if (request.getAutoBlockThreshold() != null) {
+            aiProperties.setAutoBlockThreshold(request.getAutoBlockThreshold().doubleValue());
         }
         if (request.getReplyEnabled() != null) {
             aiProperties.setReplyEnabled(request.getReplyEnabled());
@@ -328,15 +358,157 @@ public class AiServiceImpl implements AiService {
         }
 
         com.campus.treehole.dto.response.AiConfigResponse after = currentConfig();
-        log.info("AI 配置已更新：auditEnabled={}, threshold={}, replyEnabled={}, dailyLimit={}, 模板数={}",
-                after.getAuditEnabled(), after.getAuditThreshold(), after.getReplyEnabled(),
-                after.getReplyDailyLimit(), after.getFallbackTemplates().size());
+        log.info("AI 配置已更新：auditEnabled={}, threshold={}, autoBlock={}/{}，replyEnabled={}, dailyLimit={}, 模板数={}",
+                after.getAuditEnabled(), after.getAuditThreshold(),
+                after.getAutoBlockEnabled(), after.getAutoBlockThreshold(),
+                after.getReplyEnabled(), after.getReplyDailyLimit(),
+                after.getFallbackTemplates().size());
 
+        return updateResponse(before, after);
+    }
+
+    /** 组装 {@code {before, after}}（审计切面只能从返回值取快照） */
+    private com.campus.treehole.dto.response.AiConfigUpdateResponse updateResponse(
+            com.campus.treehole.dto.response.AiConfigResponse before,
+            com.campus.treehole.dto.response.AiConfigResponse after) {
         com.campus.treehole.dto.response.AiConfigUpdateResponse resp =
                 new com.campus.treehole.dto.response.AiConfigUpdateResponse();
         resp.setBefore(before);
         resp.setAfter(after);
         return resp;
+    }
+
+    @Override
+    public com.campus.treehole.dto.response.AiConfigUpdateResponse resetConfig() {
+        com.campus.treehole.dto.response.AiConfigResponse before = currentConfig();
+        aiProperties.resetToDefaults();
+        com.campus.treehole.dto.response.AiConfigResponse after = currentConfig();
+        log.info("AI 配置已恢复默认：auditEnabled={}, threshold={}, autoBlock={}/{}",
+                after.getAuditEnabled(), after.getAuditThreshold(),
+                after.getAutoBlockEnabled(), after.getAutoBlockThreshold());
+        return updateResponse(before, after);
+    }
+
+    // ==================================================================================
+    //  管理端：运行统计 / 连通性自检 / 内容试跑
+    // ==================================================================================
+
+    @Override
+    public com.campus.treehole.dto.response.AiConfigStatsResponse getConfigStats() {
+        LocalDateTime todayStart = LocalDate.now().atStartOfDay();
+        BigDecimal auditThreshold = BigDecimal.valueOf(aiProperties.getAuditThreshold());
+
+        long totalLabels = nz(aiLabelMapper.selectCount(null));
+        long todayLabels = nz(aiLabelMapper.selectCount(new LambdaQueryWrapper<AiLabel>()
+                .ge(AiLabel::getCreatedAt, todayStart)));
+        long aboveAudit = nz(aiLabelMapper.selectCount(new LambdaQueryWrapper<AiLabel>()
+                .ge(AiLabel::getRiskScore, auditThreshold)));
+        long falsePositive = nz(aiLabelMapper.selectCount(new LambdaQueryWrapper<AiLabel>()
+                .eq(AiLabel::getIsFalsePositive, true)));
+
+        com.campus.treehole.dto.response.AiConfigStatsResponse stats =
+                new com.campus.treehole.dto.response.AiConfigStatsResponse();
+        stats.setTotalLabels(totalLabels);
+        stats.setTodayLabels(todayLabels);
+        stats.setAboveAuditThreshold(aboveAudit);
+        stats.setFalsePositiveCount(falsePositive);
+        stats.setFalsePositiveRate(ratio(falsePositive, totalLabels));
+
+        BigDecimal avg = aiLabelMapper.avgRiskScore();
+        stats.setAvgRiskScore(avg == null ? BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP)
+                : avg.setScale(4, RoundingMode.HALF_UP));
+
+        long totalReplies = nz(aiReplyMapper.selectCount(null));
+        long todayReplies = nz(aiReplyMapper.selectCount(new LambdaQueryWrapper<com.campus.treehole.entity.AiReply>()
+                .ge(com.campus.treehole.entity.AiReply::getCreatedAt, todayStart)));
+        stats.setTotalReplies(totalReplies);
+        stats.setTodayReplies(todayReplies);
+        int dailyLimit = aiProperties.getReplyDailyLimit();
+        // 日限额 0 = 不限量，此时"使用率"没有意义 → null（JSON 里不出现）
+        stats.setTodayReplyQuotaUsage(dailyLimit <= 0 ? null : ratio(todayReplies, dailyLimit));
+        return stats;
+    }
+
+    @Override
+    public com.campus.treehole.dto.response.AiConfigTestResponse testConnection() {
+        com.campus.treehole.dto.response.AiConfigTestResponse resp =
+                new com.campus.treehole.dto.response.AiConfigTestResponse();
+        resp.setProvider(aiProperties.providerTag());
+        resp.setApiKeyConfigured(aiProperties.hasApiKey());
+
+        if (!aiProperties.hasApiKey()) {
+            resp.setReachable(false);
+            resp.setLatencyMs(0L);
+            resp.setMessage("未配置 API Key：请在部署环境设置 DEEPSEEK_API_KEY，或写入本机 application-local.yml");
+            return resp;
+        }
+
+        long start = System.currentTimeMillis();
+        // ⭐ 真实往返：要求模型只回两个字母，尽量少耗 token；超时用识别超时但最多 5s
+        String raw = deepSeekChatApi.chat("只回复两个大写字母：OK", 5000, 0.0, 8, false);
+        long latency = System.currentTimeMillis() - start;
+        resp.setLatencyMs(latency);
+        if (raw == null) {
+            resp.setReachable(false);
+            resp.setMessage("调用失败：请检查网络、Key 是否有效、额度是否耗尽（详细原因见后端日志）");
+        } else {
+            resp.setReachable(true);
+            resp.setMessage("连通正常，模型回复：" + shorten(raw, 40));
+        }
+        return resp;
+    }
+
+    @Override
+    public com.campus.treehole.dto.response.AiAuditTestResponse testAudit(String text) {
+        String content = text == null ? "" : text.trim();
+        if (content.isEmpty() || content.length() > 2000) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "待检文本须为 1-2000 字");
+        }
+        com.campus.treehole.dto.response.AiAuditTestResponse resp =
+                new com.campus.treehole.dto.response.AiAuditTestResponse();
+        resp.setProvider(aiProperties.providerTag());
+
+        long start = System.currentTimeMillis();
+        com.campus.treehole.ai.AiAuditResult result = contentAuditClient.audit(content);
+        long latency = System.currentTimeMillis() - start;
+        resp.setLatencyMs(latency);
+
+        if (result == null) {
+            resp.setAvailable(false);
+            resp.setMessage(aiProperties.hasApiKey()
+                    ? "AI 未返回有效结果（超时 / 额度 / 网络），当前会降级为敏感词过滤"
+                    : "未配置 API Key，当前会降级为敏感词过滤");
+            return resp;
+        }
+
+        BigDecimal score = BigDecimal.valueOf(result.riskScore()).setScale(4, RoundingMode.HALF_UP);
+        resp.setAvailable(true);
+        resp.setRiskScore(score);
+        resp.setLabels(result.labels());
+        resp.setEmotion(result.emotion());
+        resp.setAboveAuditThreshold(score.compareTo(BigDecimal.valueOf(aiProperties.getAuditThreshold())) >= 0);
+        resp.setAboveAutoBlockThreshold(aiProperties.isAutoBlockEnabled()
+                && score.compareTo(BigDecimal.valueOf(aiProperties.effectiveAutoBlockThreshold())) >= 0);
+        return resp;
+    }
+
+    private static long nz(Long v) {
+        return v == null ? 0L : v;
+    }
+
+    /** 比例，保留 4 位；分母为 0 时返回 0 而不是 null（避免页面显示空白） */
+    private static BigDecimal ratio(long numerator, long denominator) {
+        if (denominator <= 0) {
+            return BigDecimal.ZERO.setScale(4, RoundingMode.HALF_UP);
+        }
+        return BigDecimal.valueOf(numerator)
+                .divide(BigDecimal.valueOf(denominator), 4, RoundingMode.HALF_UP);
+    }
+
+    /** 截断模型回显，避免把超长输出塞到页面提示里 */
+    private static String shorten(String s, int max) {
+        String v = s == null ? "" : s.replaceAll("\\s+", " ").trim();
+        return v.length() <= max ? v : v.substring(0, max) + "…";
     }
 
     /**
@@ -351,6 +523,9 @@ public class AiServiceImpl implements AiService {
         c.setAuditEnabled(aiProperties.isAuditEnabled());
         c.setAuditThreshold(BigDecimal.valueOf(aiProperties.getAuditThreshold()));
         c.setAuditTimeoutMs(aiProperties.getAuditTimeoutMs());
+        c.setAutoBlockEnabled(aiProperties.isAutoBlockEnabled());
+        // 返回生效值（≥ 人工阈值）：前端滑块与校验都以它为准，避免展示一个"低于人工阈值"的非法值
+        c.setAutoBlockThreshold(BigDecimal.valueOf(aiProperties.effectiveAutoBlockThreshold()));
         c.setReplyEnabled(aiProperties.isReplyEnabled());
         c.setReplyTimeoutMs(aiProperties.getReplyTimeoutMs());
         c.setReplyDailyLimit(aiProperties.getReplyDailyLimit());

@@ -15,6 +15,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import com.campus.treehole.dto.response.OperationLogResponse;
+import com.campus.treehole.dto.response.OperationLogActionResponse;
+import com.campus.treehole.dto.response.OperationLogExportResponse;
 import com.campus.treehole.service.OperationLogService;
 import com.campus.treehole.dto.request.ParamConfigRequest;
 import com.campus.treehole.dto.response.ParamConfigResponse;
@@ -186,6 +188,67 @@ public class AdminController {
         return Result.success(operationLogService.listLogs(
                 operatorId, action, targetType, targetId, startTime, endTime, page, size));
     }
+
+    /**
+     * 导出操作日志为 CSV —— {@code GET /admin/operation-logs/export}。
+     *
+     * <p><b>⭐⭐ 导出沿用与列表完全相同的筛选条件</b>：否则管理员看到的列表与下载的文件
+     * 对不上，却无法判断是哪一边错了 —— 这在审计场景里不可接受。
+     *
+     * <p><b>⚠️ 导出仍然是只读</b>：不写库、不提供任何删除入口（NFR-S-010）。
+     * 单次最多 {@code OperationLogService.EXPORT_MAX} 条，超出会明确告知"已截断"。
+     */
+    @Operation(summary = "导出操作日志 CSV",
+            description = """
+                    把当前筛选条件下的操作日志导出为 CSV（UTF-8 BOM，Excel 直接打开不乱码）。
+
+                    **⭐ 与列表同源筛选**：按操作人 / 操作类型 / 目标 / 时间范围过滤，
+                    导出的行与列表看到的完全一致。
+
+                    **⭐ 单次上限 10000 条**：超过时 `truncated=true`，页面应提示缩小时间范围。
+                    这样既避免一次导出把服务打满，也不会"悄悄少导了几千条"。
+
+                    **⚠️ 只读**：导出不会修改或删除任何日志。
+
+                    **错误码**：`10001`（时间区间颠倒）· `10003`（非管理员）。
+                    """)
+    @GetMapping("/admin/operation-logs/export")
+    public Result<OperationLogExportResponse> exportOperationLogs(
+            @RequestParam(required = false) Long operatorId,
+            @RequestParam(required = false) String action,
+            @RequestParam(required = false) String targetType,
+            @RequestParam(required = false) Long targetId,
+            @RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(
+                    iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
+            java.time.LocalDateTime startTime,
+            @RequestParam(required = false)
+            @org.springframework.format.annotation.DateTimeFormat(
+                    iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE_TIME)
+            java.time.LocalDateTime endTime) {
+        return Result.success(operationLogService.exportLogs(
+                operatorId, action, targetType, targetId, startTime, endTime));
+    }
+
+    /**
+     * 日志中出现过的操作类型 —— {@code GET /admin/operation-logs/actions}。
+     *
+     * <p><b>⭐ 筛选项由数据决定，而不是前端写死</b>：
+     * 后端新增操作类型后，如果前端列表没跟上，表现是"这类操作查不出来" ——
+     * <b>不报错，只是审计时少了一大块</b>。从数据聚合就没有这个缺口。
+     */
+    @Operation(summary = "操作日志筛选项（操作类型）",
+            description = """
+                    返回 `operation_log` 里真实出现过的操作类型与条数（按条数倒序）。
+
+                    前端用它渲染筛选下拉框，因此新增的操作类型会自动出现。
+
+                    **错误码**：`10003`（非管理员）。
+                    """)
+    @GetMapping("/admin/operation-logs/actions")
+    public Result<java.util.List<OperationLogActionResponse>> listOperationLogActions() {
+        return Result.success(operationLogService.listActions());
+    }
     /**
      * 查询系统参数 —— {@code GET /admin/params}（3.11.4）。
      */
@@ -243,6 +306,31 @@ public class AdminController {
     public Result<ParamConfigUpdateResponse> updateParams(
             @Valid @RequestBody ParamConfigRequest request) {
         return Result.success(adminService.updateParams(request));
+    }
+
+    /**
+     * 恢复默认系统参数 —— {@code POST /admin/params/reset}。
+     *
+     * <p>默认值来自启动快照（yml），不是代码里另写一份常量；
+     * TTL 档位、默认 TTL、各项限流与 AI 阈值一次性回到初始值。
+     */
+    @Operation(summary = "恢复默认系统参数",
+            description = """
+                    把系统参数恢复为**本机启动时**的默认值（TTL 档位 / 默认 TTL / 各项限流 / AI 阈值）。
+
+                    **⭐ 为什么需要它**：限流误填 1 会让全站用户发不出帖，
+                    没有恢复入口时只能凭记忆逐项改回去，几乎不可能完全一致。
+
+                    **⚠️ 同样记 `EDIT_PARAM` 前后快照**，恢复操作也必须可追溯。
+                    只恢复参数中心管理的项，不会改动 AI 能力开关。
+
+                    **错误码**：`10003`（非管理员）。
+                    """)
+    @LogOperation(action = "EDIT_PARAM", target = "config",
+            reason = "管理员恢复默认系统参数")
+    @PostMapping("/admin/params/reset")
+    public Result<ParamConfigUpdateResponse> resetParams() {
+        return Result.success(adminService.resetParams());
     }
     // ==================================================================================
     //  话题管理 3.11.x（运营可控：新增 / 改名 / 排序 / 隐藏 / 删除）

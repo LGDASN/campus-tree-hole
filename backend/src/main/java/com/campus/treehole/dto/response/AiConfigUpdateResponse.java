@@ -71,6 +71,8 @@ public class AiConfigUpdateResponse implements OperationLogAspect.Snapshotable {
         sb.append("\"auditEnabled\":").append(c.getAuditEnabled()).append(',');
         sb.append("\"auditThreshold\":").append(c.getAuditThreshold()).append(',');
         sb.append("\"auditTimeoutMs\":").append(c.getAuditTimeoutMs()).append(',');
+        sb.append("\"autoBlockEnabled\":").append(c.getAutoBlockEnabled()).append(',');
+        sb.append("\"autoBlockThreshold\":").append(c.getAutoBlockThreshold()).append(',');
         sb.append("\"replyEnabled\":").append(c.getReplyEnabled()).append(',');
         sb.append("\"replyTimeoutMs\":").append(c.getReplyTimeoutMs()).append(',');
         sb.append("\"replyDailyLimit\":").append(c.getReplyDailyLimit()).append(',');

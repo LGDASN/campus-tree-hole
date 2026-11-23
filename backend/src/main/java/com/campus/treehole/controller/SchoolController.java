@@ -3,10 +3,13 @@ package com.campus.treehole.controller;
 import com.campus.treehole.common.annotation.LogOperation;
 import com.campus.treehole.common.result.Result;
 import com.campus.treehole.dto.request.SchoolCreateRequest;
+import com.campus.treehole.dto.request.SchoolDeleteRequest;
 import com.campus.treehole.dto.request.SchoolStatusRequest;
+import com.campus.treehole.dto.request.SchoolUpdateRequest;
 import com.campus.treehole.dto.response.AdminSchoolResponse;
 import com.campus.treehole.dto.response.SchoolCreateResponse;
 import com.campus.treehole.dto.response.SchoolResponse;
+import com.campus.treehole.dto.response.SchoolUpdateResponse;
 import com.campus.treehole.security.annotation.RequireAdmin;
 import com.campus.treehole.service.SchoolService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -14,6 +17,7 @@ import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -161,5 +165,62 @@ public class SchoolController {
                                           @Valid @RequestBody SchoolStatusRequest request) {
         schoolService.updateStatus(id, request);
         return Result.success();
+    }
+
+    /**
+     * 修改学校名称 —— {@code PUT /admin/schools/{id}}。
+     *
+     * <p><b>⭐⭐ 只允许改"没有被用户/帖子引用"的学校</b>：
+     * 这两张表存的是学校名称字符串而不是外键，改名会让历史数据指向不存在的名字。
+     * 这类数据断裂不会报错，只会在筛选/统计时静默错位，因此必须从入口拦住。
+     */
+    @Operation(summary = "修改学校名称",
+            description = """
+                    修改学校白名单中的名称（`name` 全局唯一，`reason` 必填并写入操作日志）。
+
+                    **⭐⭐ 已被引用的学校不允许改名**：`user.school` / `post.school` 存的是**名称字符串**
+                    （历史设计），改名会让这些数据指向一个不存在的学校。
+                    对已在使用的学校，正确做法是**新增一所并停用旧的**。
+
+                    **幂等**：改成同一个名称不报错、不写库。
+
+                    **错误码**：`10004` 学校不存在 · `10001` 名称重复 / 已被引用
+                    """)
+    @LogOperation(action = "UPDATE_SCHOOL", target = "school",
+            reason = "#request.reason", targetId = "#id")
+    @RequireAdmin
+    @PutMapping("/admin/schools/{id}")
+    public Result<SchoolUpdateResponse> updateSchoolName(
+            @PathVariable Long id,
+            @Valid @RequestBody SchoolUpdateRequest request) {
+        return Result.success(schoolService.updateName(id, request));
+    }
+
+    /**
+     * 删除学校 —— {@code DELETE /admin/schools/{id}}。
+     *
+     * <p><b>⭐⭐ 只允许删除"没有任何用户与帖子"的学校</b>，且不能删掉最后一所启用中的学校。
+     * 仍在使用的学校请用「停用」—— 停用可恢复，且不影响存量数据。
+     */
+    @Operation(summary = "删除学校（仅空学校）",
+            description = """
+                    删除白名单中的一所学校（`reason` 必填并写入操作日志）。
+
+                    **⭐⭐ 只允许删除没有任何用户与帖子的学校**：
+                    否则 `user.school` / `post.school` 会指向一个不存在的名称。
+                    仍在使用的学校应**停用**（可恢复，且存量数据不受影响）。
+
+                    **⭐⭐ 不允许删除最后一所启用中的学校**：白名单为空会让所有注册被拒。
+
+                    **错误码**：`10004` 学校不存在 · `10001` 仍有数据 / 是最后一所启用学校
+                    """)
+    @LogOperation(action = "DELETE_SCHOOL", target = "school",
+            reason = "#request.reason", targetId = "#id")
+    @RequireAdmin
+    @DeleteMapping("/admin/schools/{id}")
+    public Result<SchoolUpdateResponse> deleteSchool(
+            @PathVariable Long id,
+            @Valid @RequestBody SchoolDeleteRequest request) {
+        return Result.success(schoolService.deleteSchool(id, request));
     }
 }

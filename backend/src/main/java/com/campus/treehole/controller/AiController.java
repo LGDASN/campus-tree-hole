@@ -7,6 +7,10 @@ import com.campus.treehole.dto.request.AiConfigRequest;
 import com.campus.treehole.dto.response.AiConfigResponse;
 import com.campus.treehole.dto.response.AiConfigUpdateResponse;
 import com.campus.treehole.dto.request.AiLabelFalsePositiveRequest;
+import com.campus.treehole.dto.request.AiAuditTestRequest;
+import com.campus.treehole.dto.response.AiAuditTestResponse;
+import com.campus.treehole.dto.response.AiConfigStatsResponse;
+import com.campus.treehole.dto.response.AiConfigTestResponse;
 import com.campus.treehole.dto.response.AiLabelResponse;
 import com.campus.treehole.security.annotation.RequireAdmin;
 import com.campus.treehole.security.annotation.RequireAuditor;
@@ -18,6 +22,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -183,5 +188,95 @@ public class AiController {
     @PutMapping("/ai/config")
     public Result<AiConfigUpdateResponse> updateConfig(@Valid @RequestBody AiConfigRequest request) {
         return Result.success(aiService.updateConfig(request));
+    }
+
+    /**
+     * 恢复默认 AI 配置 —— {@code POST /ai/config/reset}。
+     *
+     * <p><b>⭐ 默认值来自启动快照</b>（yml / 环境变量），不是代码里另写一份常量 ——
+     * 改错阈值之后必须有一条"确定能回到原样"的路。
+     */
+    @Operation(summary = "恢复默认 AI 配置",
+            description = """
+                    把 AI 配置恢复为**本机启动时**的默认值（来自 yml / application-local.yml 快照）。
+
+                    **⭐ 为什么需要它**：阈值改错会导致审核队列瞬间爆炸或违规内容漏放；
+                    没有恢复入口时，管理员只能凭记忆逐项改回去，几乎不可能完全一致。
+
+                    **⚠️ 同样记 `EDIT_AI_CONFIG` 前后快照**，恢复操作本身也必须可追溯。
+
+                    **错误码**：`10003`（非管理员）。
+                    """)
+    @LogOperation(action = "EDIT_AI_CONFIG", target = "ai_config",
+            reason = "管理员恢复 AI 默认配置")
+    @RequireAdmin
+    @PostMapping("/ai/config/reset")
+    public Result<AiConfigUpdateResponse> resetConfig() {
+        return Result.success(aiService.resetConfig());
+    }
+
+    /**
+     * AI 运行统计 —— {@code GET /ai/config/stats}。
+     *
+     * <p>真实聚合 {@code ai_label} 与 {@code ai_reply}，不是演示常量。
+     */
+    @Operation(summary = "AI 运行统计",
+            description = """
+                    返回识别总量 / 今日量 / 转人工量 / 误判数 / 误判率 / 平均风险分，
+                    以及暖心回复总量与今日额度使用率。
+
+                    **⭐ 为什么配置页需要它**：阈值调高调低不能只凭感觉 ——
+                    先看「当前阈值下有多少内容被转人工、误判率多高」，再决定调整方向。
+
+                    所有数字来自数据库实时聚合。
+
+                    **错误码**：`10003`（非管理员）。
+                    """)
+    @RequireAdmin
+    @GetMapping("/ai/config/stats")
+    public Result<AiConfigStatsResponse> getConfigStats() {
+        return Result.success(aiService.getConfigStats());
+    }
+
+    /**
+     * AI 连通性自检 —— {@code POST /ai/config/test}。
+     *
+     * <p><b>真实调用</b>一次极小的 chat 请求；失败如实返回原因，不伪装成功。
+     */
+    @Operation(summary = "AI 连通性自检",
+            description = """
+                    用当前配置**真实发起一次**极小的 chat/completions 请求（要求模型只回复 OK），
+                    返回是否连通、往返耗时与失败原因。
+
+                    **⭐ 失败不是接口错误**：未配 Key / 网络不通 / 额度耗尽都会返回
+                    `reachable=false` 与 `message`，页面应展示为"AI 当前不可用，已降级为敏感词过滤"。
+
+                    **错误码**：`10003`（非管理员）。
+                    """)
+    @RequireAdmin
+    @PostMapping("/ai/config/test")
+    public Result<AiConfigTestResponse> testConnection() {
+        return Result.success(aiService.testConnection());
+    }
+
+    /**
+     * 内容识别试跑 —— {@code POST /ai/test-audit}。
+     *
+     * <p>让管理员在改阈值前先看到一段真实文本的识别结果与阈值命中情况。
+     */
+    @Operation(summary = "内容识别试跑",
+            description = """
+                    用当前 AI 配置对一段文本做识别，返回风险分、命中标签、推断情绪，
+                    以及是否达到人工审核阈值 / 自动处置阈值。
+
+                    **⭐ 不会真的处置任何内容**：这是只读的试跑，不写 {@code ai_label}、
+                    不建审核任务、不修改帖子状态 —— 避免管理员试一下就把线上内容屏蔽。
+
+                    **错误码**：`10001`（文本为空/超 2000 字）· `10003`（非管理员）。
+                    """)
+    @RequireAdmin
+    @PostMapping("/ai/test-audit")
+    public Result<AiAuditTestResponse> testAudit(@Valid @RequestBody AiAuditTestRequest request) {
+        return Result.success(aiService.testAudit(request.getText()));
     }
 }

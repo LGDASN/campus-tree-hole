@@ -8,6 +8,7 @@ import com.campus.treehole.common.exception.ErrorCode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import com.campus.treehole.mapper.OperationLogMapper;
 import com.campus.treehole.service.OperationLogService;
 import lombok.RequiredArgsConstructor;
@@ -75,8 +76,32 @@ public class OperationLogServiceImpl implements OperationLogService {
         int pageNo = normalizePage(page);
         int pageSize = normalizeSize(size);
 
-        // ⭐ 时间区间颠倒要报错而不是返回空列表：
-        //    管理员传反了却看到"没有记录"，会以为"这段时间没人动过"，而不是"我参数传错了"
+        LambdaQueryWrapper<OperationLog> wrapper = filterWrapper(
+                operatorId, action, targetType, targetId, startTime, endTime);
+        // 最新的在最前（审计习惯：先看最近发生了什么）
+        wrapper.orderByDesc(OperationLog::getId);
+
+        Page<OperationLog> p = operationLogMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
+
+        List<com.campus.treehole.dto.response.OperationLogResponse> items =
+                new ArrayList<>(p.getRecords().size());
+        for (OperationLog log : p.getRecords()) {
+            items.add(toResponse(log));
+        }
+        return com.campus.treehole.common.result.PageResult.of(
+                items, p.getTotal(), pageNo, pageSize);
+    }
+
+    /**
+     * 构造筛选条件（列表与导出<b>共用</b>，保证"看到的"与"导出的"完全一致）。
+     *
+     * <p><b>⭐ 时间区间颠倒要报错而不是返回空列表</b>：管理员传反了却看到"没有记录"，
+     * 会以为"这段时间没人动过"，而不是"我参数传错了"。
+     */
+    private LambdaQueryWrapper<OperationLog> filterWrapper(
+            Long operatorId, String action, String targetType, Long targetId,
+            LocalDateTime startTime, LocalDateTime endTime) {
+
         if (startTime != null && endTime != null && startTime.isAfter(endTime)) {
             throw new BizException(ErrorCode.PARAM_ERROR, "startTime 不能晚于 endTime");
         }
@@ -101,32 +126,137 @@ public class OperationLogServiceImpl implements OperationLogService {
         if (endTime != null) {
             wrapper.le(OperationLog::getCreatedAt, endTime);
         }
-        // 最新的在最前（审计习惯：先看最近发生了什么）
+        return wrapper;
+    }
+
+    private com.campus.treehole.dto.response.OperationLogResponse toResponse(OperationLog log) {
+        com.campus.treehole.dto.response.OperationLogResponse item =
+                new com.campus.treehole.dto.response.OperationLogResponse();
+        item.setLogId(log.getId());
+        item.setOperatorId(log.getOperatorId());
+        item.setOperatorRole(log.getOperatorRole());
+        item.setAction(log.getAction());
+        item.setTargetType(log.getTargetType());
+        item.setTargetId(log.getTargetId());
+        item.setReason(log.getReason());
+        // ⭐⭐ 快照**原样透传**：写入侧已约定只输出变更字段（不含内容全文）。
+        //     这里绝不"顺便补全原文方便排查" —— 那会让 TTL 销毁失去意义。
+        item.setBeforeSnapshot(log.getBeforeSnapshot());
+        item.setAfterSnapshot(log.getAfterSnapshot());
+        item.setCreatedAt(log.getCreatedAt());
+        return item;
+    }
+
+    // ==================================================================================
+    //  导出与筛选项（只读）
+    // ==================================================================================
+
+    @Override
+    public com.campus.treehole.dto.response.OperationLogExportResponse exportLogs(
+            Long operatorId, String action, String targetType, Long targetId,
+            LocalDateTime startTime, LocalDateTime endTime) {
+
+        // total 用不带排序的条件单独查：带 ORDER BY 的 COUNT 虽然 MySQL 能跑，
+        // 但没必要把一个聚合查询变成可能受排序影响的行为
+        Long totalObj = operationLogMapper.selectCount(
+                filterWrapper(operatorId, action, targetType, targetId, startTime, endTime));
+        long total = totalObj == null ? 0L : totalObj;
+
+        LambdaQueryWrapper<OperationLog> wrapper = filterWrapper(
+                operatorId, action, targetType, targetId, startTime, endTime);
         wrapper.orderByDesc(OperationLog::getId);
+        // ⭐ 多取一条用于判断"是否被截断"，避免把"刚好 10000 条"误报成截断
+        wrapper.last("LIMIT " + (EXPORT_MAX + 1));
+        List<OperationLog> rows = operationLogMapper.selectList(wrapper);
 
-        Page<OperationLog> p = operationLogMapper.selectPage(new Page<>(pageNo, pageSize), wrapper);
-
-        List<com.campus.treehole.dto.response.OperationLogResponse> items =
-                new ArrayList<>(p.getRecords().size());
-        for (OperationLog log : p.getRecords()) {
-            com.campus.treehole.dto.response.OperationLogResponse item =
-                    new com.campus.treehole.dto.response.OperationLogResponse();
-            item.setLogId(log.getId());
-            item.setOperatorId(log.getOperatorId());
-            item.setOperatorRole(log.getOperatorRole());
-            item.setAction(log.getAction());
-            item.setTargetType(log.getTargetType());
-            item.setTargetId(log.getTargetId());
-            item.setReason(log.getReason());
-            // ⭐⭐ 快照**原样透传**：写入侧已约定只输出变更字段（不含内容全文）。
-            //     这里绝不"顺便补全原文方便排查" —— 那会让 TTL 销毁失去意义。
-            item.setBeforeSnapshot(log.getBeforeSnapshot());
-            item.setAfterSnapshot(log.getAfterSnapshot());
-            item.setCreatedAt(log.getCreatedAt());
-            items.add(item);
+        boolean truncated = rows.size() > EXPORT_MAX;
+        if (truncated) {
+            rows = rows.subList(0, EXPORT_MAX);
         }
-        return com.campus.treehole.common.result.PageResult.of(
-                items, p.getTotal(), pageNo, pageSize);
+
+        String csv = toCsv(rows);
+        com.campus.treehole.dto.response.OperationLogExportResponse resp =
+                new com.campus.treehole.dto.response.OperationLogExportResponse();
+        resp.setContent(csv);
+        resp.setTotal(total);
+        resp.setExported(rows.size());
+        resp.setTruncated(truncated);
+        resp.setFileName("operation-logs-"
+                + LocalDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss"))
+                + ".csv");
+        log.info("操作日志导出：operatorId={}, action={}, targetType={}, targetId={}, 导出={}条, 截断={}",
+                operatorId, action, targetType, targetId, rows.size(), truncated);
+        return resp;
+    }
+
+    @Override
+    public List<com.campus.treehole.dto.response.OperationLogActionResponse> listActions() {
+        List<Map<String, Object>> rows = operationLogMapper.countByAction();
+        List<com.campus.treehole.dto.response.OperationLogActionResponse> result = new ArrayList<>();
+        if (rows == null) {
+            return result;
+        }
+        for (Map<String, Object> row : rows) {
+            Object action = firstNonNull(row, "action", "ACTION");
+            if (action == null) {
+                continue;
+            }
+            Object cnt = firstNonNull(row, "cnt", "CNT", "count", "COUNT");
+            long count = cnt instanceof Number n ? n.longValue() : 0L;
+            result.add(new com.campus.treehole.dto.response.OperationLogActionResponse(
+                    String.valueOf(action), count));
+        }
+        return result;
+    }
+
+    /**
+     * 生成 CSV 文本。
+     *
+     * <p><b>⭐ 必须转义</b>：理由与快照里可能出现英文逗号、双引号、换行 ——
+     * 不转义会让一条日志在 Excel 里被拆成好几列/好几行，导出文件看起来"数据错乱"。
+     * 规则按 RFC 4180：含特殊字符的字段用双引号包裹，内部双引号写两次。
+     *
+     * <p><b>⭐ 带 UTF-8 BOM</b>：否则 Windows 版 Excel 直接用 GBK 打开，中文全是乱码。
+     */
+    private String toCsv(List<OperationLog> rows) {
+        StringBuilder sb = new StringBuilder("\uFEFF");
+        sb.append("日志ID,时间,操作人ID,操作人角色,操作类型,目标类型,目标ID,操作理由,变更前快照,变更后快照\r\n");
+        java.time.format.DateTimeFormatter fmt =
+                java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+        for (OperationLog log : rows) {
+            sb.append(csvCell(log.getId() == null ? null : String.valueOf(log.getId()))).append(',');
+            sb.append(csvCell(log.getCreatedAt() == null ? null : fmt.format(log.getCreatedAt()))).append(',');
+            sb.append(csvCell(log.getOperatorId() == null ? null : String.valueOf(log.getOperatorId()))).append(',');
+            sb.append(csvCell(log.getOperatorRole())).append(',');
+            sb.append(csvCell(log.getAction())).append(',');
+            sb.append(csvCell(log.getTargetType())).append(',');
+            sb.append(csvCell(log.getTargetId() == null ? null : String.valueOf(log.getTargetId()))).append(',');
+            sb.append(csvCell(log.getReason())).append(',');
+            sb.append(csvCell(log.getBeforeSnapshot())).append(',');
+            sb.append(csvCell(log.getAfterSnapshot())).append("\r\n");
+        }
+        return sb.toString();
+    }
+
+    private static String csvCell(String value) {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        if (value.indexOf(',') >= 0 || value.indexOf('"') >= 0
+                || value.indexOf('\n') >= 0 || value.indexOf('\r') >= 0) {
+            return "\"" + value.replace("\"", "\"\"") + "\"";
+        }
+        return value;
+    }
+
+    private static Object firstNonNull(Map<String, Object> row, String... keys) {
+        for (String k : keys) {
+            Object v = row.get(k);
+            if (v != null) {
+                return v;
+            }
+        }
+        return null;
     }
 
     private int normalizePage(Integer page) {
