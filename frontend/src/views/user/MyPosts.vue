@@ -23,9 +23,6 @@
 
       <template v-else>
         <div v-for="post in feed.list.value" :key="post.postId">
-          <div v-if="post.status === 'blocked'" class="blocked-hint">
-            该内容因违规已被限制展示（仅自己可见）
-          </div>
           <PostCard :post="post" />
         </div>
         <EmptyState v-if="!feed.loading.value && feed.list.value.length === 0" description="还没有发布过树洞" />

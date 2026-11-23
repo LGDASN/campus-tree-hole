@@ -24,7 +24,7 @@
     </div>
     <template v-else>
       <el-table v-loading="loading" :data="list" class="user-table">
-        <el-table-column prop="userId" label="ID" width="70" />
+        <el-table-column prop="userId" label="ID" width="88" class-name="col-id" />
         <el-table-column prop="phone" label="手机号" width="120">
           <!-- 契约 3.11.1:后端已脱敏,前端直接展示,不做二次处理 -->
         </el-table-column>

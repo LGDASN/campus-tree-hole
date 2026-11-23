@@ -32,6 +32,8 @@
           该内容因违规已被限制展示（仅自己可见）
         </div>
 
+        <h2 v-if="post.title" class="detail-title">{{ post.title }}</h2>
+
         <p class="detail-content">{{ post.content }}</p>
 
         <div v-if="post.images && post.images.length" class="detail-images">
@@ -238,8 +240,17 @@ onMounted(load)
   font-size: 13px;
 }
 
+.detail-title {
+  margin: 14px 0 0;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.45;
+  color: var(--text-1);
+  word-break: break-word;
+}
+
 .detail-content {
-  margin: 14px 0;
+  margin: 10px 0 14px;
   font-size: 15px;
   line-height: 1.8;
   color: var(--text-1);

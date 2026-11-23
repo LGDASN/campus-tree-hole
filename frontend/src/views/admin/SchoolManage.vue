@@ -11,7 +11,7 @@
       <el-button class="tap-target" type="primary" @click="load">重试</el-button>
     </div>
     <el-table v-else v-loading="loading" :data="list" class="school-table">
-      <el-table-column prop="id" label="ID" width="70" />
+      <el-table-column prop="id" label="ID" width="88" class-name="col-id" />
       <el-table-column prop="name" label="学校名称" min-width="160" />
       <el-table-column label="状态" width="110">
         <template #default="{ row }">

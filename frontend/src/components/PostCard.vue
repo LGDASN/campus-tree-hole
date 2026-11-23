@@ -9,6 +9,17 @@
       <span v-if="post.ipRegion" class="card-region">{{ post.ipRegion }}</span>
     </div>
 
+    <!-- ⭐ 状态提示放在卡片内部（而不是页面在卡片上方另起一条横条）：
+         它描述的是"这一条内容"的状态，属于卡片自身的信息层级。 -->
+    <p v-if="post.status === 'blocked'" class="card-flag card-flag-danger">
+      该内容因违规已被限制展示（仅自己可见）
+    </p>
+    <p v-else-if="post.status === 'pending'" class="card-flag card-flag-warn">
+      内容正在审核中，通过后自动发布（仅自己可见）
+    </p>
+
+    <h3 v-if="post.title" class="post-title">{{ post.title }}</h3>
+
     <p class="post-content">{{ post.content }}</p>
 
     <div v-if="(post.images && post.images.length) || post.imageCount" class="post-images">
@@ -97,11 +108,49 @@ const emotionLabel = computed(() => {
   font-size: 12px;
 }
 
-.post-content {
-  margin: 12px 0;
-  font-size: 15px;
-  line-height: 1.7;
+/* ⭐ 卡片内状态提示：不抢内容，但让人一眼知道"这条为什么受限" */
+.card-flag {
+  margin: 10px 0 0;
+  padding: 6px 10px;
+  border-radius: 6px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.card-flag-danger {
+  background: #fdf0ef;
+  color: #c9655f;
+}
+
+.card-flag-warn {
+  background: #fdf4e7;
+  color: #b3771f;
+}
+
+.post-title {
+  margin: 12px 0 0;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.5;
   color: var(--text-1);
+  /* 标题最多两行：列表里它是"要不要点"的判断依据，不是全文 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.post-content {
+  margin: 8px 0 12px;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text-2);
+  /* 列表里的正文只是"预览"：3 行足够，点开看全文 */
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   white-space: pre-wrap;
   word-break: break-word;
 }

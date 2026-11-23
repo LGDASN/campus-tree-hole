@@ -1,35 +1,25 @@
-import { beforeEach, describe, expect, it } from 'vitest'
-import { buildPrivacyPayload, loadPrivacyPrefs, savePrivacyPrefs } from './privacyStore'
-
-const ls = new Map()
-beforeEach(() => {
-  ls.clear()
-  globalThis.localStorage = {
-    getItem: (k) => (ls.has(k) ? ls.get(k) : null),
-    setItem: (k, v) => ls.set(k, String(v)),
-    removeItem: (k) => ls.delete(k),
-  }
-})
+import { describe, expect, it } from 'vitest'
+import { DEFAULTS, buildPrivacyPayload, prefsFromMe } from './privacyStore'
 
 describe('privacyStore', () => {
-  it('payload 只含三项开关，绝不含 auditNotify(后端恒 true,不提交也不镜像)', () => {
+  it('payload 只含三项开关，绝不含 auditNotify(后端恒 true,不提交)', () => {
     const payload = buildPrivacyPayload({ likeNotify: false, favoriteNotify: true, commentNotify: true })
     expect(payload).toEqual({ likeNotify: false, favoriteNotify: true, commentNotify: true })
     expect('auditNotify' in payload).toBe(false)
   })
 
-  it('无镜像时默认三项全 true', () => {
-    expect(loadPrivacyPrefs()).toEqual({ likeNotify: true, favoriteNotify: true, commentNotify: true })
+  it('prefsFromMe 用 /user/me 的真实值（不再读 localStorage 镜像）', () => {
+    expect(prefsFromMe({ likeNotify: false, favoriteNotify: true, commentNotify: false }))
+      .toEqual({ likeNotify: false, favoriteNotify: true, commentNotify: false })
   })
 
-  it('镜像往返一致', () => {
-    const prefs = { likeNotify: false, favoriteNotify: true, commentNotify: false }
-    savePrivacyPrefs(prefs)
-    expect(loadPrivacyPrefs()).toEqual(prefs)
+  it('后端缺字段 / 返回 null 时回退默认全开', () => {
+    expect(prefsFromMe({})).toEqual(DEFAULTS)
+    expect(prefsFromMe({ likeNotify: null, favoriteNotify: null, commentNotify: null })).toEqual(DEFAULTS)
+    expect(prefsFromMe(null)).toEqual(DEFAULTS)
   })
 
-  it('镜像数据损坏时回退默认值', () => {
-    ls.set('treehole_privacy', '{broken json')
-    expect(loadPrivacyPrefs()).toEqual({ likeNotify: true, favoriteNotify: true, commentNotify: true })
+  it('prefsFromMe 不把 auditNotify 带进结果（审核通知恒开，无该列）', () => {
+    expect('auditNotify' in prefsFromMe({ auditNotify: false })).toBe(false)
   })
 })

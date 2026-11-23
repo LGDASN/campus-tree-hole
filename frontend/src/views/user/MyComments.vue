@@ -18,7 +18,9 @@
           :class="{ gone: isPostGone(c.post?.status) }"
         >
           <p class="comment-content">{{ c.content }}</p>
-          <p class="comment-post-snippet">{{ isPostGone(c.post?.status) ? '原帖已销毁或删除' : `来自:${c.post.contentSnippet}` }}</p>
+          <p class="comment-post-snippet">
+            {{ isPostGone(c.post?.status) ? goneReasonText(c.post?.status) : `来自:${c.post.contentSnippet || '（原帖暂无摘要）'}` }}
+          </p>
           <div class="comment-meta">
             <span class="meta-name">{{ c.displayName }}</span>
             <el-tag v-if="c.status === 'pending'" size="small" type="warning" class="pending-tag">审核中</el-tag>
@@ -39,7 +41,7 @@
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { getMyComments } from '@/api/user'
 import { useCursorList } from '@/composables/useCursorList'
-import { isPostGone } from '@/utils/postStatus'
+import { goneReasonText, isPostGone } from '@/utils/postStatus'
 import { timeAgo } from '@/utils/timeAgo'
 import EmptyState from '@/components/EmptyState.vue'
 

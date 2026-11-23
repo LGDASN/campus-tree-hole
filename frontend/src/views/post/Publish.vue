@@ -8,6 +8,18 @@
     </section>
 
     <section class="publish-section">
+      <h4>标题</h4>
+      <el-input
+        v-model="title"
+        maxlength="60"
+        show-word-limit
+        placeholder="一句话说清这条树洞在讲什么（1-60 字）"
+        @blur="validate"
+      />
+      <p v-if="titleError" class="error-hint">{{ titleError }}</p>
+    </section>
+
+    <section class="publish-section">
       <h4>正文</h4>
       <el-input
         v-model="content"
@@ -57,6 +69,10 @@ const router = useRouter()
 
 const content = ref('')
 const contentError = ref('')
+// ⭐ 标题：前端强制填写（1-60 字）。后端允许不传（由正文派生），
+//    但那只是给老客户端/第三方调用的兼容，不该成为用户路径上的"帮用户想标题"。
+const title = ref('')
+const titleError = ref('')
 const identity = ref(null)
 const images = ref([])
 const ttl = ref(DEFAULT_TTL)
@@ -64,17 +80,24 @@ const emotionTag = ref('none')
 const submitting = ref(false)
 
 function validate() {
+  const t = title.value.trim()
+  if (!t) {
+    titleError.value = '起个标题吧（1-60 字）'
+  } else if (t.length > 60) {
+    titleError.value = '标题不能超过 60 字'
+  } else {
+    titleError.value = ''
+  }
+
   const text = content.value.trim()
   if (!text) {
     contentError.value = '说点什么吧（1-2000 字）'
-    return false
-  }
-  if (text.length > 2000) {
+  } else if (text.length > 2000) {
     contentError.value = '内容不能超过 2000 字'
-    return false
+  } else {
+    contentError.value = ''
   }
-  contentError.value = ''
-  return true
+  return !titleError.value && !contentError.value
 }
 
 async function submit() {
@@ -83,6 +106,7 @@ async function submit() {
   try {
     // 契约 3.4.1：回传预览身份避免服务端重复生成；images 传 url 数组；ttl 用秒
     const data = await createPost({
+      title: title.value.trim(),
       content: content.value.trim(),
       images: images.value.map((i) => i.url),
       emotionTag: emotionTag.value,

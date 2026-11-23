@@ -86,6 +86,12 @@ const routes = [
         meta: { title: '任务处置', requiresAuth: true, roles: ['auditor', 'admin'] },
       },
       {
+        path: 'disposition',
+        name: 'ContentDisposition',
+        component: () => import('@/views/admin/ContentDisposition.vue'),
+        meta: { title: '内容处置', requiresAuth: true, roles: ['auditor', 'admin'] },
+      },
+      {
         path: 'ai-labels',
         name: 'AiLabels',
         component: () => import('@/views/admin/AiLabels.vue'),
@@ -120,6 +126,12 @@ const routes = [
         name: 'AiConfig',
         component: () => import('@/views/admin/AiConfig.vue'),
         meta: { title: 'AI 配置', requiresAuth: true, roles: ['admin'] },
+      },
+      {
+        path: 'topics',
+        name: 'TopicManage',
+        component: () => import('@/views/admin/TopicManage.vue'),
+        meta: { title: '话题管理', requiresAuth: true, roles: ['admin'] },
       },
       {
         path: 'params',

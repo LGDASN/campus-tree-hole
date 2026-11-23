@@ -34,6 +34,18 @@
                 @change="(v) => toggleFalsePositive(l, v)"
               />
             </span>
+            <!-- ⭐ 识别结果页过去只有"标记误判"，看到违规内容却无处处置。
+                 现在一键跳到「内容处置」（帖子可在那边直接屏蔽/封号；评论仍需走审核任务）。 -->
+            <el-button
+              v-if="l.targetType === 'post'"
+              class="tap-target"
+              link
+              type="primary"
+              size="small"
+              @click="goDispose(l.targetId)"
+            >
+              去处置
+            </el-button>
           </div>
         </div>
 
@@ -48,6 +60,7 @@
 
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { getAiLabels, markAiFalsePositive } from '@/api/ai'
 import { useCursorList } from '@/composables/useCursorList'
@@ -59,6 +72,12 @@ import EmptyState from '@/components/EmptyState.vue'
 const minScore = ref('')
 const maxScore = ref('')
 const onlyFalsePositive = ref(false)
+const router = useRouter()
+
+/** 跳到「内容处置」并带上帖子号（那边会预填并自动加载） */
+function goDispose(postId) {
+  router.push({ path: '/admin/disposition', query: { id: String(postId) } })
+}
 
 const feed = useCursorList(
   ({ cursor, size }) =>

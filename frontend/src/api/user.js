@@ -17,8 +17,19 @@ export function getMyComments(params) {
   return request.get('/user/comments', { params })
 }
 
+// ⭐ 我点赞的帖子(3.1.11):与收藏共用后端实现
+export function getUserLiked(params) {
+  return request.get('/user/liked', { params })
+}
+
 export function getMyFavorites(params) {
   return request.get('/user/favorites', { params })
+}
+
+// ⭐ 常逛的帖子(契约 3.1.10):浏览记录由详情页服务端写入,这里只读
+// 后端已过滤屏蔽/待审/已销毁内容,前端无需再判断
+export function getRecentPosts(params) {
+  return request.get('/user/recent-posts', { params })
 }
 
 export function updatePrivacy(data) {

@@ -16,3 +16,13 @@ export function handleAuditTask(id, data) {
 export function getAuditReasons() {
   return request.get('/audit/reasons')
 }
+
+// ⭐ 审核视角取帖子(3.8.5):任意状态可读,不受"仅作者可见"限制;出参无 userId
+export function getAuditPost(id) {
+  return request.get(`/audit/posts/${id}`)
+}
+
+// ⭐ 不经任务直接处置(3.8.6):请求体与 3.8.3 相同
+export function disposeAuditPost(id, data) {
+  return request.post(`/audit/posts/${id}/disposition`, data)
+}

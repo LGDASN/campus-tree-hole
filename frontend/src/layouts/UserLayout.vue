@@ -76,7 +76,17 @@
         <div class="side-divider"></div>
         <div class="freq-section">
           <h4 class="freq-title">常逛的帖子</h4>
-          <p class="freq-empty">浏览过的帖子会出现在这里（后续阶段接入）</p>
+          <ul v-if="recentPosts.length" class="freq-list">
+            <li v-for="p in recentPosts" :key="p.postId">
+              <router-link :to="`/posts/${p.postId}`" class="freq-item" :title="p.contentSnippet">
+                <span class="freq-snippet">{{ p.title || p.contentSnippet }}</span>
+                <span class="freq-meta">{{ p.displayName }} · 去过 {{ p.viewCount }} 次</span>
+              </router-link>
+            </li>
+          </ul>
+          <p v-else-if="!userStore.isLoggedIn" class="freq-empty">登录后，你常逛的帖子会出现在这里</p>
+          <p v-else-if="recentLoading" class="freq-empty">加载中…</p>
+          <p v-else class="freq-empty">你还没有常逛的帖子</p>
         </div>
       </aside>
 
@@ -94,6 +104,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { HomeFilled, User, Search, MoreFilled, Setting, Bell } from '@element-plus/icons-vue'
 import { logout as logoutApi } from '@/api/auth'
+import { getRecentPosts } from '@/api/user'
 import { useUserStore } from '@/stores/user'
 import { useNotificationStore } from '@/stores/notification'
 import ThemeSwitcher from '@/components/ThemeSwitcher.vue'
@@ -106,10 +117,34 @@ const notificationStore = useNotificationStore()
 // 登录后拉取未读数(契约 3.7.2:轻量接口,角标用);路由切换时校准
 // 阶段六 minor ③:守卫随组件注册/注销,防钩子累加
 let offAfterEach = null
+
+// 常逛的帖子(契约 3.1.10):浏览记录由详情页服务端写入,这里只读。
+// 路由切换后刷新一次 —— 用户刚从详情页回来,榜单应该已经更新。
+const recentPosts = ref([])
+const recentLoading = ref(false)
+
+async function loadRecentPosts() {
+  if (!userStore.isLoggedIn) {
+    recentPosts.value = []
+    return
+  }
+  recentLoading.value = true
+  try {
+    recentPosts.value = await getRecentPosts({ size: 5 })
+  } catch {
+    // request 层已统一提示;侧栏小部件失败不该打扰用户,静默降级为空
+    recentPosts.value = []
+  } finally {
+    recentLoading.value = false
+  }
+}
+
 onMounted(() => {
   if (userStore.isLoggedIn) notificationStore.fetchUnread()
+  loadRecentPosts()
   offAfterEach = router.afterEach(() => {
     if (userStore.isLoggedIn) notificationStore.fetchUnread()
+    loadRecentPosts()
   })
 })
 onBeforeUnmount(() => offAfterEach?.())
@@ -328,6 +363,45 @@ async function handleLogout() {
 .freq-empty {
   padding: 0 14px;
   font-size: 13px;
+  color: var(--text-3);
+}
+
+/* 常逛的帖子（契约 3.1.10：按浏览次数倒序，已由后端过滤不可见内容） */
+.freq-list {
+  list-style: none;
+  margin: 0;
+  padding: 0 8px;
+}
+
+.freq-item {
+  display: block;
+  padding: 7px 6px;
+  border-radius: var(--radius-md);
+  text-decoration: none;
+  transition: background-color 0.15s ease;
+}
+
+.freq-item:hover {
+  background: var(--tag-bg);
+}
+
+.freq-snippet {
+  display: block;
+  font-size: 13px;
+  color: var(--text-2);
+  line-height: 1.45;
+  /* 两行截断：侧栏很窄，长摘要会把导航挤下去 */
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  word-break: break-word;
+}
+
+.freq-meta {
+  display: block;
+  margin-top: 3px;
+  font-size: 11px;
   color: var(--text-3);
 }
 

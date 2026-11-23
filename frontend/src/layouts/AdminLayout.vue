@@ -4,6 +4,7 @@
       <div class="admin-logo">树洞管理端</div>
       <el-menu :default-active="route.path" router class="admin-menu">
         <el-menu-item index="/admin/audit">审核队列</el-menu-item>
+        <el-menu-item index="/admin/disposition">内容处置</el-menu-item>
         <el-menu-item index="/admin/ai-labels">AI 识别结果</el-menu-item>
         <template v-if="userStore.role === 'admin'">
           <el-menu-item index="/admin/words">敏感词管理</el-menu-item>
@@ -12,6 +13,7 @@
           <el-menu-item index="/admin/logs">操作日志</el-menu-item>
           <el-menu-item index="/admin/ai">AI 配置</el-menu-item>
           <el-menu-item index="/admin/params">参数配置</el-menu-item>
+          <el-menu-item index="/admin/topics">话题管理</el-menu-item>
         </template>
       </el-menu>
     </aside>
@@ -59,38 +61,54 @@ async function handleLogout() {
 .admin-layout {
   display: flex;
   min-height: 100vh;
+  background: #f7f9fc;
 }
 
 .admin-aside {
-  width: 200px;
+  width: 208px;
   flex-shrink: 0;
-  background: var(--surface-solid);
-  border-right: 1px solid var(--border);
+  background: #fff;
+  border-right: 1px solid #edf0f4;
   transition: background-color 0.3s ease;
 }
 
+/* 简约侧边栏：品牌字用低饱和蓝，去掉渐变装饰 */
 .admin-logo {
-  height: 56px;
+  height: 60px;
   display: flex;
   align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  letter-spacing: 1px;
-  background: var(--gradient);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
+  padding: 0 20px;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: 0.5px;
+  color: #1f2733;
+  border-bottom: 1px solid #f3f5f8;
 }
 
 .admin-menu {
   border-right: none;
+  padding: 10px 10px 16px;
   /* el-menu 用令牌接管（覆盖 EP 默认/深色变量） */
   --el-menu-bg-color: transparent;
-  --el-menu-text-color: var(--text-2);
-  --el-menu-hover-bg-color: var(--tag-bg);
-  --el-menu-hover-text-color: var(--text-1);
-  --el-menu-active-color: var(--accent);
-  --el-menu-item-height: 46px;
+  --el-menu-text-color: #5a6474;
+  --el-menu-hover-bg-color: #f5f7fb;
+  --el-menu-hover-text-color: #1f2733;
+  --el-menu-active-color: #3f63c4;
+  --el-menu-item-height: 40px;
+}
+
+/* 菜单项：圆角 + 淡蓝选中块（克制，不加左侧色条） */
+.admin-menu :deep(.el-menu-item) {
+  margin-bottom: 2px;
+  padding-left: 14px !important;
+  padding-right: 12px;
+  border-radius: 8px;
+  font-size: 13px;
+}
+
+.admin-menu :deep(.el-menu-item.is-active) {
+  background: #eef3fc;
+  font-weight: 500;
 }
 
 .admin-main {
@@ -106,16 +124,15 @@ async function handleLogout() {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 16px;
-  background: var(--surface);
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  backdrop-filter: blur(var(--glass-blur));
-  border-bottom: 1px solid var(--border);
+  padding: 0 24px;
+  background: #fff;
+  border-bottom: 1px solid #edf0f4;
 }
 
 .admin-title {
+  font-size: 15px;
   font-weight: 600;
-  color: var(--text-1);
+  color: #1f2733;
 }
 
 .admin-actions {
@@ -138,7 +155,7 @@ async function handleLogout() {
 
 .admin-content {
   flex: 1;
-  padding: 20px 24px;
+  padding: 24px 28px 40px;
   overflow: auto;
 }
 
@@ -163,5 +180,238 @@ async function handleLogout() {
   .admin-content {
     padding: 12px;
   }
+}
+</style>
+
+<!-- ⭐ 管理端/审核端统一视觉层（非 scoped，但全部挂在 .admin-layout 下，不会泄漏到用户端） -->
+<style>
+/* ============================================================================
+   设计基调：浅白底 + 低饱和蓝 + 卡片 + 宽松留白 + 柔和分割线
+   ----------------------------------------------------------------------------
+   ⭐ 为什么做成"布局级主题"而不是逐个页面改样式：
+      管理端/审核端有 11 个页面，几乎都用 el-table / el-tag / el-button / el-input。
+      逐页复制一份 CSS，改一次颜色要改 11 处，早晚会漂移。
+      把它们共用的 Element Plus 令牌在这一层重设，所有页面自动统一；
+      页面自己的 scoped 样式只负责"这一页特有的排版"，不再重复定义颜色与圆角。
+   ========================================================================== */
+.admin-layout {
+  /* Element Plus 主色：低饱和蓝（含 hover/plain 需要的浅色阶，否则 EP 会用默认亮蓝） */
+  --el-color-primary: #4e74d9;
+  --el-color-primary-light-3: #7f97e4;
+  --el-color-primary-light-5: #a3b5ec;
+  --el-color-primary-light-7: #c7d4f3;
+  --el-color-primary-light-8: #d9e2f7;
+  --el-color-primary-light-9: #eef3fc;
+  --el-color-primary-dark-2: #3f63c4;
+
+  /* 文本与分隔线：层级清晰、克制 */
+  --el-text-color-primary: #1f2733;
+  --el-text-color-regular: #5a6474;
+  --el-text-color-secondary: #98a2b3;
+  --el-text-color-placeholder: #b3bbc8;
+  --el-border-color: #e5e9f0;
+  --el-border-color-light: #edf0f4;
+  --el-border-color-lighter: #f3f5f8;
+
+  /* 圆角统一：控件 8px */
+  --el-border-radius-base: 8px;
+  --el-border-radius-small: 6px;
+
+  /* 表格：柔和表头 + 淡色 hover */
+  --el-table-border-color: #f3f5f8;
+  --el-table-header-bg-color: #fafbfc;
+  --el-table-header-text-color: #98a2b3;
+  --el-table-row-hover-bg-color: #f7f9fc;
+  --el-table-text-color: #1f2733;
+
+  font-size: 13px;
+}
+
+/* ---- 内容区通用排版 ---- */
+.admin-layout .admin-content {
+  color: #1f2733;
+}
+
+.admin-layout .admin-content .toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+
+/* ---- 表格：去掉硬线、宽松行距 ---- */
+.admin-layout .admin-content .el-table {
+  font-size: 13px;
+  background: transparent;
+}
+
+.admin-layout .admin-content .el-table th.el-table__cell {
+  background: #fafbfc;
+  border-bottom: 1px solid #edf0f4;
+  color: #98a2b3;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.2px;
+}
+
+.admin-layout .admin-content .el-table td.el-table__cell {
+  /* ⚠️ 只留上下内边距：横向留白由 .cell 的默认 12px 提供。
+     若这里再加 12px，70px 宽的 ID 列只剩 22px —— 三位数会被拆成两行（42 / 8）。 */
+  padding: 14px 0;
+  border-bottom: 1px solid #f3f5f8;
+}
+
+/* 覆盖 Element Plus 默认的 word-break: break-all（它会把数字逐位拆开） */
+.admin-layout .admin-content .el-table .cell {
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+/* ⭐ ID 列：无论多窄都不许折行（配合 el-table-column 的 class-name="col-id"） */
+.admin-layout .admin-content .el-table .col-id .cell {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-layout .admin-content .el-table__inner-wrapper::before {
+  display: none;
+}
+
+.admin-layout .admin-content .el-table__row:last-child td.el-table__cell {
+  border-bottom: none;
+}
+
+/* ---- 标签：柔和色块（覆盖各 type 的默认高饱和配色） ---- */
+.admin-layout .admin-content .el-tag {
+  border-radius: 6px;
+  font-weight: 400;
+  border-color: transparent;
+}
+
+.admin-layout .admin-content .el-tag--primary {
+  --el-tag-bg-color: #eef3fc;
+  --el-tag-text-color: #3f63c4;
+  --el-tag-border-color: transparent;
+}
+
+.admin-layout .admin-content .el-tag--success {
+  --el-tag-bg-color: #eaf7f0;
+  --el-tag-text-color: #2e9e6b;
+  --el-tag-border-color: transparent;
+}
+
+.admin-layout .admin-content .el-tag--warning {
+  --el-tag-bg-color: #fdf4e7;
+  --el-tag-text-color: #b3771f;
+  --el-tag-border-color: transparent;
+}
+
+.admin-layout .admin-content .el-tag--danger {
+  --el-tag-bg-color: #fdf0ef;
+  --el-tag-text-color: #c9655f;
+  --el-tag-border-color: transparent;
+}
+
+.admin-layout .admin-content .el-tag--info {
+  --el-tag-bg-color: #f3f5f8;
+  --el-tag-text-color: #7a8598;
+  --el-tag-border-color: transparent;
+}
+
+/* ---- 按钮：圆角适中、高度统一 ---- */
+.admin-layout .admin-content .el-button {
+  border-radius: 8px;
+  font-weight: 400;
+}
+
+/* 只统一"常规尺寸"按钮：表格里的小按钮保持紧凑，不被拉高 */
+.admin-layout .admin-content .el-button:not(.is-text):not(.is-link):not(.el-button--small) {
+  height: 34px;
+  padding: 0 16px;
+}
+
+.admin-layout .admin-content .el-button--small {
+  border-radius: 6px;
+}
+
+.admin-layout .admin-content .el-button.is-link {
+  padding: 4px 8px;
+  border-radius: 6px;
+}
+
+.admin-layout .admin-content .el-button.is-link:hover {
+  background: #eef3fc;
+}
+
+/* ---- 输入类控件：柔和描边 + 8px 圆角 ---- */
+.admin-layout .admin-content .el-input__wrapper,
+.admin-layout .admin-content .el-textarea__inner,
+.admin-layout .admin-content .el-select__wrapper {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1px #e5e9f0 inset;
+}
+
+.admin-layout .admin-content .el-input__wrapper:hover,
+.admin-layout .admin-content .el-select__wrapper:hover {
+  box-shadow: 0 0 0 1px #cfd7e3 inset;
+}
+
+/* ---- 卡片：审核队列 / AI 识别结果 / 内容处置 等列表项统一成白卡 ---- */
+.admin-layout .admin-content .task-card,
+.admin-layout .admin-content .label-card,
+.admin-layout .admin-content .section-card,
+.admin-layout .admin-content .detail-card {
+  background: #fff;
+  border: 1px solid #edf0f4;
+  border-radius: 14px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  padding: 16px 18px;
+  margin-bottom: 12px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.admin-layout .admin-content .task-card:hover,
+.admin-layout .admin-content .label-card:hover {
+  border-color: #d9e2f7;
+  box-shadow: 0 4px 14px rgba(16, 24, 40, 0.06);
+  transform: translateY(-1px);
+}
+
+/* ---- 次级文本与失败态 ---- */
+.admin-layout .admin-content .failed-text,
+.admin-layout .admin-content .list-sentinel,
+.admin-layout .admin-content .muted {
+  color: #98a2b3;
+  font-size: 12px;
+}
+
+.admin-layout .admin-content .list-failed {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 48px 0;
+}
+
+/* ---- ID 不允许折行 ----
+   ⭐ 管理端大量出现"帖子 #1234""操作人 #88"这类标识。容器是 flex-wrap 或表格单元格，
+      一旦宽度不够，`#` 与数字会被拆到两行、甚至数字被逐位换行 —— 极难阅读。
+      这里对所有"承载 ID 的元信息"统一 nowrap；表格单元格用 keep-all，
+      避免 `#88（admin）` 这种片段在中文之间被断开。 */
+.admin-layout .admin-content .task-type,
+.admin-layout .admin-content .card-sub,
+.admin-layout .admin-content .label-sub,
+.admin-layout .admin-content .topic-code,
+.admin-layout .admin-content .dialog-user {
+  white-space: nowrap;
+}
+
+.admin-layout .admin-content .el-table td.el-table__cell {
+  word-break: keep-all;
+}
+/* ---- 分页/加载条：去装饰 ---- */
+.admin-layout .admin-content .el-loading-mask {
+  background: rgba(255, 255, 255, 0.7);
 }
 </style>

@@ -25,6 +25,16 @@ export function searchPosts(params) {
   return request.get('/posts/search', { params })
 }
 
+// ⭐ 首页右栏：热门帖子(3.4.7) / 热门话题(3.4.8)
+// 两者都复用列表的可见性过滤,屏蔽/待审内容不会出现,前端无需再判断
+export function getHotPosts(params) {
+  return request.get('/posts/hot', { params })
+}
+
+export function getTopics(params) {
+  return request.get('/posts/topics', { params })
+}
+
 export function createComment(postId, data) {
   return request.post(`/posts/${postId}/comments`, data)
 }

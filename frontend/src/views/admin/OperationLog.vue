@@ -34,11 +34,11 @@
         <el-table-column label="时间" width="170">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
-        <el-table-column label="操作人" width="130">
+        <el-table-column label="操作人" width="140" class-name="col-id">
           <template #default="{ row }">#{{ row.operatorId }}（{{ row.operatorRole }}）</template>
         </el-table-column>
         <el-table-column prop="action" label="操作类型" width="150" />
-        <el-table-column label="目标" width="140">
+        <el-table-column label="目标" width="150" class-name="col-id">
           <template #default="{ row }">{{ row.targetType || '-' }} #{{ row.targetId ?? '-' }}</template>
         </el-table-column>
         <el-table-column prop="reason" label="理由" min-width="160" show-overflow-tooltip />

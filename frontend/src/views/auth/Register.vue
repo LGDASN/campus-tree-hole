@@ -15,6 +15,10 @@
           <el-select v-model="form.schoolId" placeholder="选择你的学校" :loading="schoolsLoading" style="width: 100%">
             <el-option v-for="s in schools" :key="s.id" :value="s.id" :label="s.name" />
           </el-select>
+          <p v-if="schoolsError" class="school-error">
+            学校列表加载失败（后端未启动时最常见）
+            <el-button class="tap-target" link type="primary" size="small" @click="loadSchools">重试</el-button>
+          </p>
         </el-form-item>
         <el-form-item>
           <el-checkbox v-model="form.agreed">
@@ -45,15 +49,27 @@ const userStore = useUserStore()
 const form = reactive({ phone: '', password: '', schoolId: null, agreed: false })
 const schools = ref([])
 const schoolsLoading = ref(true)
+const schoolsError = ref(false)
 const submitting = ref(false)
 
-onMounted(async () => {
+// 学校列表是注册页的**前置依赖**（学校是必填项，FR-ACC-003）。
+// 必须显式 catch：后端未启动时正是联调的第一步，旧版只有 finally 会导致
+// "下拉框空的 + 控制台一条未捕获的 Promise 拒绝 + 页面没说为什么"。
+async function loadSchools() {
+  schoolsLoading.value = true
+  schoolsError.value = false
   try {
     schools.value = await getSchools() // [{id, name}]，公开接口（3.12.1）
+  } catch {
+    // request 层已 toast 网络/后端错误；这里补页内重试入口
+    schools.value = []
+    schoolsError.value = true
   } finally {
     schoolsLoading.value = false
   }
-})
+}
+
+onMounted(loadSchools)
 
 async function handleSubmit() {
   const errors = validateRegisterForm(form)
@@ -119,5 +135,11 @@ async function handleSubmit() {
 
 .agreement-link {
   color: var(--accent);
+}
+
+.school-error {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--text-3);
 }
 </style>

@@ -1,60 +1,214 @@
 <template>
-  <div class="param-config">
-    <div v-loading="loading" class="section-card">
-      <div v-if="loadFailed" class="list-failed">
-        <p class="failed-text">加载失败，请检查网络后重试</p>
-        <el-button class="tap-target" type="primary" @click="load">重试</el-button>
+  <div class="param-page">
+    <header class="page-head">
+      <div>
+        <h1 class="page-title">参数配置</h1>
+        <p class="page-desc">这里的改动会影响全站用户，保存前会再确认一次。</p>
+      </div>
+    </header>
+
+    <div v-loading="loading" class="page-body">
+      <div v-if="loadFailed" class="state-box">
+        <p class="state-text">加载失败，请检查网络后重试</p>
+        <el-button class="btn-ghost" @click="load">重试</el-button>
       </div>
 
       <template v-else-if="form">
-        <div class="field-block">
-          <div class="field-title">TTL 档位(由管理员维护)</div>
-          <div class="ttl-options">
-            <el-tag v-for="v in form.ttlOptions" :key="v" size="small" round class="ttl-tag">{{ ttlLabelOf(v) }}</el-tag>
+        <!-- 分组一：内容寿命 -->
+        <section class="group">
+          <div class="group-head">
+            <h2>内容寿命</h2>
+            <p>决定一条树洞默认能活多久</p>
           </div>
-        </div>
 
-        <div class="field-block">
-          <div class="field-title">默认 TTL(新帖未选择时的销毁时长)</div>
-          <el-select v-model="form.defaultTtl" style="width: 200px">
-            <el-option v-for="v in form.ttlOptions" :key="v" :value="v" :label="ttlLabelOf(v)" />
-          </el-select>
-        </div>
+          <div class="item-grid">
+            <article class="item-card">
+              <div class="item-text">
+                <h3>TTL 档位</h3>
+                <p>发帖页可选的销毁时长（由管理员维护）</p>
+              </div>
+              <div class="chip-row">
+                <span v-for="v in form.ttlOptions" :key="v" class="chip">{{ ttlLabelOf(v) }}</span>
+              </div>
+            </article>
 
-        <div class="field-block">
-          <div class="field-title">发帖限流(每小时 / 每天)</div>
-          <div class="num-row">
-            <el-input-number v-model="form.postRateLimit.perHour" :min="1" :max="1000" />
-            <el-input-number v-model="form.postRateLimit.perDay" :min="1" :max="1000" />
+            <article class="item-card">
+              <div class="item-text">
+                <h3>默认 TTL</h3>
+                <p>新帖未主动选择时的销毁时长</p>
+              </div>
+              <el-select v-model="form.defaultTtl" class="ctl ctl-select">
+                <el-option v-for="v in form.ttlOptions" :key="v" :value="v" :label="ttlLabelOf(v)" />
+              </el-select>
+            </article>
           </div>
-        </div>
+        </section>
 
-        <div class="field-block">
-          <div class="field-title">评论限流(每小时)</div>
-          <div class="num-row">
-            <el-input-number v-model="form.commentRateLimit.perHour" :min="1" :max="1000" />
+        <!-- 分组二：限流 -->
+        <section class="group">
+          <div class="group-head">
+            <h2>限流阈值</h2>
+            <p>数值越大越宽松；误填过小会让用户无法操作</p>
           </div>
-        </div>
 
-        <div class="field-block">
-          <div class="field-title">举报限流(每小时) / 搜索限流(每分钟) / 上传限流(每小时) / 换昵称限流(每分钟)</div>
-          <div class="num-row">
-            <el-input-number v-model="form.reportRateLimit.perHour" :min="1" :max="1000" />
-            <el-input-number v-model="form.searchRateLimit.perMinute" :min="1" :max="1000" />
-            <el-input-number v-model="form.uploadRateLimit.perHour" :min="1" :max="1000" />
-            <el-input-number v-model="form.regenerateLimit.perMinute" :min="1" :max="1000" />
+          <div class="item-grid">
+            <article class="item-card">
+              <div class="item-text">
+                <h3>发帖限流</h3>
+                <p>每用户每小时 / 每天最多发帖数</p>
+              </div>
+              <div class="ctl-row">
+                <label class="ctl-field">
+                  <span class="ctl-label">每小时</span>
+                  <el-input-number
+                    v-model="form.postRateLimit.perHour"
+                    :min="1"
+                    :max="1000"
+                    controls-position="right"
+                    class="ctl ctl-number"
+                  />
+                </label>
+                <label class="ctl-field">
+                  <span class="ctl-label">每天</span>
+                  <el-input-number
+                    v-model="form.postRateLimit.perDay"
+                    :min="1"
+                    :max="1000"
+                    controls-position="right"
+                    class="ctl ctl-number"
+                  />
+                </label>
+              </div>
+            </article>
+
+            <article class="item-card">
+              <div class="item-text">
+                <h3>评论限流</h3>
+                <p>每用户每小时最多评论数</p>
+              </div>
+              <div class="ctl-row">
+                <label class="ctl-field">
+                  <span class="ctl-label">每小时</span>
+                  <el-input-number
+                    v-model="form.commentRateLimit.perHour"
+                    :min="1"
+                    :max="1000"
+                    controls-position="right"
+                    class="ctl ctl-number"
+                  />
+                </label>
+              </div>
+            </article>
+
+            <article class="item-card">
+              <div class="item-text">
+                <h3>举报限流</h3>
+                <p>每用户每小时最多举报数</p>
+              </div>
+              <div class="ctl-row">
+                <label class="ctl-field">
+                  <span class="ctl-label">每小时</span>
+                  <el-input-number
+                    v-model="form.reportRateLimit.perHour"
+                    :min="1"
+                    :max="1000"
+                    controls-position="right"
+                    class="ctl ctl-number"
+                  />
+                </label>
+              </div>
+            </article>
+
+            <article class="item-card">
+              <div class="item-text">
+                <h3>搜索限流</h3>
+                <p>每用户每分钟最多搜索次数</p>
+              </div>
+              <div class="ctl-row">
+                <label class="ctl-field">
+                  <span class="ctl-label">每分钟</span>
+                  <el-input-number
+                    v-model="form.searchRateLimit.perMinute"
+                    :min="1"
+                    :max="1000"
+                    controls-position="right"
+                    class="ctl ctl-number"
+                  />
+                </label>
+              </div>
+            </article>
+
+            <article class="item-card">
+              <div class="item-text">
+                <h3>上传限流</h3>
+                <p>每用户每分钟最多上传图片数</p>
+              </div>
+              <div class="ctl-row">
+                <label class="ctl-field">
+                  <span class="ctl-label">每小时</span>
+                  <el-input-number
+                    v-model="form.uploadRateLimit.perMinute"
+                    :min="1"
+                    :max="1000"
+                    controls-position="right"
+                    class="ctl ctl-number"
+                  />
+                </label>
+              </div>
+            </article>
+
+            <article class="item-card">
+              <div class="item-text">
+                <h3>换昵称限流</h3>
+                <p>每用户每分钟最多重新生成匿名身份的次数</p>
+              </div>
+              <div class="ctl-row">
+                <label class="ctl-field">
+                  <span class="ctl-label">每分钟</span>
+                  <el-input-number
+                    v-model="form.regenerateLimit.perMinute"
+                    :min="1"
+                    :max="1000"
+                    controls-position="right"
+                    class="ctl ctl-number"
+                  />
+                </label>
+              </div>
+            </article>
           </div>
-        </div>
+        </section>
 
-        <div class="field-block">
-          <div class="field-title">AI 识别阈值(与 AI 配置页同源)</div>
-          <div class="threshold-row">
-            <el-slider v-model="form.aiAuditThreshold" :min="0.1" :max="1" :step="0.05" class="threshold-slider" />
-            <span class="threshold-value">{{ form.aiAuditThreshold }}</span>
+        <!-- 分组三：AI -->
+        <section class="group">
+          <div class="group-head">
+            <h2>AI 识别</h2>
+            <p>与「AI 配置」页同源，改一处两边一致</p>
           </div>
-        </div>
 
-        <el-button class="tap-target save-btn" type="primary" :loading="saving" @click="save">保存参数</el-button>
+          <div class="item-grid">
+            <article class="item-card item-card-wide">
+              <div class="item-text">
+                <h3>AI 识别阈值</h3>
+                <p>风险分 ≥ 该值时补建人工审核任务</p>
+              </div>
+              <div class="slider-row">
+                <el-slider
+                  v-model="form.aiAuditThreshold"
+                  :min="0.1"
+                  :max="1"
+                  :step="0.05"
+                  class="ctl ctl-slider"
+                />
+                <span class="slider-value">{{ Number(form.aiAuditThreshold).toFixed(2) }}</span>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <footer class="save-bar">
+          <p class="save-hint">保存后立即生效；限流阈值会影响全站体验，请谨慎调整。</p>
+          <el-button class="btn-primary" :loading="saving" @click="save">保存参数</el-button>
+        </footer>
       </template>
     </div>
   </div>
@@ -95,7 +249,7 @@ async function save() {
     ...validateLimit(form.value.commentRateLimit.perHour),
     ...validateLimit(form.value.reportRateLimit.perHour),
     ...validateLimit(form.value.searchRateLimit.perMinute),
-    ...validateLimit(form.value.uploadRateLimit.perHour),
+    ...validateLimit(form.value.uploadRateLimit.perMinute),
     ...validateLimit(form.value.regenerateLimit.perMinute),
   ]
   if (errors.length) {
@@ -131,80 +285,293 @@ onMounted(load)
 </script>
 
 <style scoped>
-.section-card {
-  background: var(--surface);
-  -webkit-backdrop-filter: blur(var(--glass-blur));
-  backdrop-filter: blur(var(--glass-blur));
-  border: 1px solid var(--border);
-  box-shadow: inset 0 1px 0 var(--ring), var(--shadow-card);
-  border-radius: var(--radius-lg);
-  padding: 20px;
-  min-height: 160px;
+/* ===== 基调：浅灰白底、低饱和蓝、每项一张小卡 ===== */
+.param-page {
+  --ink-1: #1f2733;
+  --ink-2: #5a6474;
+  --ink-3: #98a2b3;
+  --line: #edf0f4;
+  --brand: #4e74d9;
+  --brand-hover: #3f63c4;
+  --radius-card: 14px;
+  --radius-ctl: 8px;
+
+  max-width: 1120px;
+  color: var(--ink-1);
 }
 
-.field-block {
-  padding: 14px 0;
-  border-bottom: 1px solid var(--border);
+.page-head {
+  margin-bottom: 18px;
 }
 
-.field-title {
+.page-title {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+}
+
+.page-desc {
+  margin: 6px 0 0;
+  font-size: 13px;
+  line-height: 1.7;
+  color: var(--ink-3);
+}
+
+/* ===== 分组 ===== */
+.group {
+  margin-bottom: 26px;
+}
+
+.group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+  padding-left: 2px;
+}
+
+.group-head h2 {
+  margin: 0;
   font-size: 14px;
   font-weight: 600;
-  color: var(--text-1);
-  margin-bottom: 10px;
+  color: var(--ink-1);
 }
 
-.ttl-options {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
+.group-head p {
+  margin: 0;
+  font-size: 12px;
+  color: var(--ink-3);
 }
 
-.ttl-tag {
-  --el-tag-bg-color: var(--tag-bg);
-  --el-tag-border-color: transparent;
-  --el-tag-text-color: var(--text-2);
-}
-
-.num-row {
-  display: flex;
+/* ===== 每项一张小卡 ===== */
+.item-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
   gap: 12px;
-  flex-wrap: wrap;
 }
 
-.threshold-row {
+.item-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 18px 18px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.item-card:hover {
+  border-color: #dfe6f2;
+  box-shadow: 0 4px 14px rgba(16, 24, 40, 0.06);
+}
+
+.item-card-wide {
+  grid-column: 1 / -1;
+}
+
+.item-text h3 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink-1);
+}
+
+.item-text p {
+  margin: 4px 0 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+
+/* ===== 控件：统一高度与圆角 ===== */
+.ctl {
+  width: 100%;
+}
+
+.ctl-select {
+  max-width: 260px;
+}
+
+.ctl-number {
+  width: 128px;
+}
+
+.ctl-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+}
+
+.ctl-field {
   display: flex;
   align-items: center;
-  gap: 14px;
+  gap: 8px;
 }
 
-.threshold-slider {
+.ctl-label {
+  font-size: 12px;
+  color: var(--ink-3);
+}
+
+/* 数字增减器：去掉厚重的默认按钮，改为右侧细控件 */
+:deep(.ctl-number .el-input__wrapper) {
+  padding-right: 2px;
+  border-radius: var(--radius-ctl);
+}
+
+:deep(.ctl-number .el-input-number__increase),
+:deep(.ctl-number .el-input-number__decrease) {
+  width: 24px;
+  border: none;
+  background: transparent;
+  color: #8f9bb3;
+  font-size: 11px;
+}
+
+:deep(.ctl-number .el-input-number__increase:hover),
+:deep(.ctl-number .el-input-number__decrease:hover) {
+  color: var(--brand);
+  background: #eef3fc;
+}
+
+/* 滑块：细轨 + 精致滑钮 */
+.slider-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.ctl-slider {
   flex: 1;
-  max-width: 420px;
+  margin: 0 6px;
 }
 
-.threshold-value {
-  min-width: 40px;
+:deep(.ctl-slider .el-slider__runway) {
+  height: 4px;
+  border-radius: 999px;
+  background: #eef1f6;
+}
+
+:deep(.ctl-slider .el-slider__bar) {
+  height: 4px;
+  border-radius: 999px;
+  background: var(--brand);
+}
+
+:deep(.ctl-slider .el-slider__button) {
+  width: 14px;
+  height: 14px;
+  border: 2px solid #fff;
+  background: var(--brand);
+  box-shadow: 0 1px 4px rgba(16, 24, 40, 0.18);
+}
+
+:deep(.ctl-slider .el-slider__button-wrapper) {
+  top: -15px;
+}
+
+.slider-value {
+  min-width: 44px;
   text-align: right;
+  font-size: 14px;
   font-weight: 600;
-  color: var(--accent);
+  color: var(--brand);
+  font-variant-numeric: tabular-nums;
 }
 
-.save-btn {
-  width: 100%;
-  margin-top: 16px;
+/* ===== TTL 档位：柔和胶囊 ===== */
+.chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
-.list-failed {
+.chip {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  background: #f3f5f8;
+  color: var(--ink-2);
+  font-size: 12px;
+}
+
+/* ===== 保存条：右对齐，不铺满 ===== */
+.save-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 14px 18px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+
+.save-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-3);
+}
+
+/* ===== 按钮 ===== */
+.btn-primary {
+  height: 34px;
+  padding: 0 18px;
+  border: none;
+  border-radius: var(--radius-ctl);
+  background: var(--brand);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.btn-primary:hover,
+.btn-primary:focus {
+  background: var(--brand-hover);
+  color: #fff;
+}
+
+.btn-ghost {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: var(--radius-ctl);
+  border: 1px solid var(--line);
+  background: #fff;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+
+/* ===== 失败态 ===== */
+.state-box {
   display: flex;
   flex-direction: column;
   align-items: center;
   gap: 12px;
-  padding: 40px 0;
+  padding: 56px 0;
 }
 
-.failed-text {
-  color: var(--text-3);
+.state-text {
+  margin: 0;
   font-size: 13px;
+  color: var(--ink-3);
+}
+
+@media (max-width: 720px) {
+  .item-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .save-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
 }
 </style>
