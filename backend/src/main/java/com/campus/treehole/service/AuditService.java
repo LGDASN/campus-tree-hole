@@ -117,4 +117,49 @@ public interface AuditService {
      * @return 模板列表（顺序固定，前端按返回顺序渲染）
      */
     List<AuditReasonResponse> listReasons();
+
+    /**
+     * 审核视角取一条**帖子** —— {@code GET /audit/posts/{id}}（3.8.5）。
+     *
+     * <p><b>⭐ 为什么需要它</b>：普通详情接口对"已屏蔽 / 待审"的内容只对作者开放，
+     * 审核员点进去会拿到 {@code 20002} —— 于是"想处置一条已屏蔽的帖子"反而没有入口。
+     * 本方法返回 {@link com.campus.treehole.dto.response.AuditPostVO}（**无 userId**），
+     * **任何状态都可读**（含 blocked / pending / self_only）。
+     *
+     * @throws com.campus.treehole.common.exception.BizException {@code 10004} 帖子不存在
+     */
+    com.campus.treehole.dto.response.AuditPostVO getPostForAudit(Long postId);
+
+    /**
+     * 不经任务、直接对一条帖子执行处置 —— {@code POST /audit/posts/{id}/disposition}（3.8.6）。
+     *
+     * <p><b>⭐ 为什么需要它</b>：审核入口过去只有"审核任务"一条路 ——
+     * 没有任务（AI 未命中、没人举报，但审核员自己发现了）就**无法处置**。
+     * 本方法让审核员/管理员看到违规内容即可处理，与任务处置走**同一套**处置逻辑
+     * （四档结果、理由必填、通知作者、审计留痕、admin 保护）。
+     *
+     * <p>若该内容存在 {@code pending} 任务，会一并置为 {@code done}，
+     * 避免队列里留下一条"内容已处置、任务还挂着"的僵尸任务。
+     */
+    AuditHandleResponse disposeDirectly(String targetType, Long targetId,
+                                        Long auditorId, AuditHandleRequest request);
+
+    /**
+     * ⭐ AI 自动处置（3.10）：风险分达到"自动屏蔽"阈值时，**发布后立即限制**该内容。
+     *
+     * <p><b>分级策略</b>：
+     * <ul>
+     *   <li>{@code auditThreshold}（默认 0.7）≤ 分 &lt; {@code autoBlockThreshold}（默认 0.9）
+     *       → 只建人工任务（人工判断）</li>
+     *   <li>分 ≥ {@code autoBlockThreshold} → **自动 {@code blocked}** + 通知作者 +
+     *       写审计日志 + 保留 urgent 任务**供复核**</li>
+     * </ul>
+     *
+     * <p><b>为什么"自动处置"不等于"自动定罪"</b>：只改状态、不删数据，
+     * 审核员在任务里点 {@code pass} 就能恢复 —— 这是"宁可先限制、事后复核"能成立的前提。
+     * 自动处置同样受"不能处置管理员"的约束。
+     *
+     * @return 是否真的执行了处置（未达阈值 / 内容已不可见 / 目标是管理员 → false）
+     */
+    boolean autoBlockByAi(String targetType, Long targetId, double riskScore);
 }

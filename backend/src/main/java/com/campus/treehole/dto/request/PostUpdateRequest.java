@@ -43,6 +43,15 @@ public class PostUpdateRequest {
     private String content;
 
     /**
+     * 新标题（1-60 字）。{@code null} 表示不改标题。
+     *
+     * <p><b>⚠️ 与正文一样，空串会被 {@code @Size(min = 1)} 拒绝</b>：
+     * 标题不允许"改成空"—— 那会让列表与热门区出现一条没有标题的帖子。
+     */
+    @Size(min = 1, max = 60, message = "标题需为 1-60 字")
+    private String title;
+
+    /**
      * 新图片列表（最多 9 张）。
      *
      * <p><b>⚠️ 不要直接读这个字段来判断"用户是否传了 images"</b> ——
@@ -96,6 +105,6 @@ public class PostUpdateRequest {
      * 属于无意义的写入。
      */
     public boolean isEmptyRequest() {
-        return content == null && !imagesPresent && emotionTag == null;
+        return content == null && title == null && !imagesPresent && emotionTag == null;
     }
 }

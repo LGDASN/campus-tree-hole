@@ -46,6 +46,9 @@ public class FeedItemResponse {
      */
     private String avatarSeed;
 
+    /** ⭐ 标题（≤60 字）：列表页展示它而不是正文片段 —— 标题是作者提炼的意图，信息密度更高 */
+    private String title;
+
     /** 正文（已按 {@code replace} 档打码后的文本） */
     private String content;
 

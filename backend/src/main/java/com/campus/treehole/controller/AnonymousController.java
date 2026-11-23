@@ -50,9 +50,6 @@ public class AnonymousController {
     private final CacheUtil cacheUtil;
     private final com.campus.treehole.config.SystemParams systemParams;
 
-    /** "换一个"的频率上限：20 次/分钟（《接口文档.md》3.3.2） */
-    private static final int REGENERATE_LIMIT_PER_MINUTE = 20;
-
     /**
      * 获取匿名身份 —— {@code GET /anonymous/identity}（3.3.1）。
      *
@@ -139,6 +136,10 @@ public class AnonymousController {
             // 换昵称不涉及安全边界，宁可暂时不限制，也不要让功能不可用。
             log.warn("[降级] 换昵称限流不可用（Redis 异常），本次放行");
         } else if (used > systemParams.getRegenerateLimit().getPerHour()) {
+            // ⚠️ 阈值读的是 Limit.perHour，但计数窗口是"每分钟" —— 这不是取错字段：
+            //    管理端把该参数标注为"换昵称限流(每分钟)"，AdminServiceImpl.applyLimit
+            //    会把入参 perMinute 写进内部 perHour 字段（与 search 限流同一套取舍，
+            //    见 SystemParams.Limit 的字段说明）。默认 20，即 20 次/分钟（文档 3.3.2）。
             log.warn("换昵称超限：userId={}, 本分钟第 {} 次", userId, used);
             throw new BizException(ErrorCode.RATE_LIMITED, "换昵称太频繁了，请稍后再试");
         }

@@ -83,6 +83,28 @@ public class AiProperties {
     /** 风险分阈值：≥ 该值则补建审核任务（0~1） */
     private double auditThreshold = 0.7;
 
+    /**
+     * ⭐ AI 自动处置开关（默认开）。
+     *
+     * <p>开启后，风险分达到 {@link #autoBlockThreshold} 的内容会在**发布后立即被自动限制**
+     * （状态置 {@code blocked}、暂停 TTL、通知作者、写审计日志），
+     * 并保留一条 urgent 人工任务供复核 —— 审核员点 {@code pass} 即可恢复。
+     *
+     * <p><b>为什么敢默认开</b>：自动处置只改状态、**不删数据**，且一定留人工复核任务；
+     * 它是"宁可先限制、事后纠正"的保守策略，而不是"AI 定罪"。
+     * 若要完全交人工，把它设为 {@code false} 即可（只建任务、不自动屏蔽）。
+     */
+    private boolean autoBlockEnabled = true;
+
+    /**
+     * 自动屏蔽阈值（0~1，默认 0.9）：风险分 ≥ 该值才自动限制。
+     *
+     * <p><b>为什么必须高于 {@link #auditThreshold}</b>：0.7 是"可疑、请人看"，
+     * 0.9 才是"严重到不能等"。两档之间的内容只建任务、保持可见 ——
+     * <b>自动处置的门槛一旦和"可疑"同档，误判就会直接变成用户可见的"帖子莫名消失"。</b>
+     */
+    private double autoBlockThreshold = 0.9;
+
     /** 内容识别超时（毫秒） */
     private int auditTimeoutMs = 5000;
 

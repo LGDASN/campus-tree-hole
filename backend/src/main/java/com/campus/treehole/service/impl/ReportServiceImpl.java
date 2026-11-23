@@ -25,6 +25,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Duration;
 import java.util.ArrayList;
@@ -104,7 +105,18 @@ public class ReportServiceImpl implements ReportService {
     // ==================================================================================
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public ReportSubmitResponse submitReport(Long reporterId, ReportRequest request) {
+        // ⭐⭐⭐ 事务边界（《开发流程文档.md》4.2）：本方法一次要写 3~4 张表 ——
+        //    `report` 落库、`post.report_count` 自增、`audit_task` 插入（或合并已有任务）、
+        //    达阈值时还要改 `audit_task.priority`。
+        //    没有事务时最典型的半截状态是：**举报落库了、审核任务却没建起来** ——
+        //    这条举报永远不会出现在审核队列里，而且用户看到的是"举报成功"。
+        //
+        //    ⚠️ 第 1 步的限流计数走 Redis，不受本事务回滚影响：
+        //    即便下面失败回滚，这一次的计数也照算 —— 这是刻意的（限流看的是"尝试次数"）。
+        //    ⚠️ DuplicateKeyException（重复举报）在写库第一步就抛出，
+        //    此时还没有其它写入，回滚无副作用。
         if (reporterId == null) {
             throw new BizException(ErrorCode.UNAUTHORIZED);
         }

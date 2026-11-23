@@ -36,6 +36,9 @@ public class PostDetailResponse {
     /** 头像种子（前端本地生成几何头像；服务端不存头像图片） */
     private String avatarSeed;
 
+    /** ⭐ 标题（≤60 字）：详情页顶部展示 */
+    private String title;
+
     /** 正文 */
     private String content;
 

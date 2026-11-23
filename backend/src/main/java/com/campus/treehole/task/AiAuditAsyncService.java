@@ -69,6 +69,14 @@ public class AiAuditAsyncService {
     private final AuditTaskMapper auditTaskMapper;
 
     /**
+     * ⭐ 用于"AI 自动处置"（3.10）：风险分达到 auto-block 阈值时，发布后立即限制内容。
+     *
+     * <p><b>处置逻辑不复制到本类</b>：统一走 {@code AuditService.autoBlockByAi}，
+     * 这样"四档处置 / TTL 暂停 / 通知作者 / 审计留痕"只有一份实现。
+     */
+    private final com.campus.treehole.service.AuditService auditService;
+
+    /**
      * 异步识别一条内容。
      *
      * <p><b>⭐ 注意返回类型是 {@code void}</b>：调用方不等待结果，
@@ -102,6 +110,23 @@ public class AiAuditAsyncService {
                 return;
             }
             createAuditTaskIfAbsent(targetType, targetId, result);
+
+            // ---- 4. ⭐ 严重级别：自动处置（3.10 补充）----
+            //    0.7~0.9 只建任务（内容仍可见，交人工判断）；
+            //    ≥ 0.9 视为"不能等"，发布后立即限制，并保留任务供**复核**。
+            //    ⚠️ 自动处置失败不能影响已经落库的识别结果与任务（内层再 catch）。
+            if (properties.isAutoBlockEnabled()
+                    && result.riskScore() >= properties.getAutoBlockThreshold()) {
+                try {
+                    boolean blocked = auditService.autoBlockByAi(
+                            targetType, targetId, result.riskScore());
+                    if (!blocked) {
+                        log.info("[AI自动处置] 跳过（内容已不可见或类型不支持）：{}#{}", targetType, targetId);
+                    }
+                } catch (Exception e) {
+                    log.error("[AI自动处置] 执行失败（不影响识别结果与任务）：{}#{}", targetType, targetId, e);
+                }
+            }
 
         } catch (Exception e) {
             // ⭐ 异步任务的异常必须在这里吞掉并记全栈：

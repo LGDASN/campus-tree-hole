@@ -10,6 +10,8 @@ import com.campus.treehole.dto.response.AdminUserStatusResponse;
 import com.campus.treehole.security.UserContext;
 import jakarta.validation.Valid;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import com.campus.treehole.dto.response.OperationLogResponse;
@@ -44,6 +46,8 @@ public class AdminController {
 
     private final AdminService adminService;
     private final OperationLogService operationLogService;
+    /** ⭐ 话题运营（3.11.x）：增删改隐藏 + 删除前校验话题内是否还有帖子 */
+    private final com.campus.treehole.service.TopicService topicService;
 
     /**
      * 用户列表 —— {@code GET /admin/users}（3.11.1）。
@@ -239,5 +243,96 @@ public class AdminController {
     public Result<ParamConfigUpdateResponse> updateParams(
             @Valid @RequestBody ParamConfigRequest request) {
         return Result.success(adminService.updateParams(request));
+    }
+    // ==================================================================================
+    //  话题管理 3.11.x（运营可控：新增 / 改名 / 排序 / 隐藏 / 删除）
+    // ==================================================================================
+
+    /**
+     * 话题列表（含隐藏）—— {@code GET /admin/topics}。
+     *
+     * <p><b>⭐ 每个话题带两个数字</b>：{@code totalPosts}（全部可见帖子，删除校验依据）
+     * 与 {@code recentPosts}（最近 7 天，榜单口径）。管理员据此判断"能不能删"。
+     */
+    @Operation(summary = "话题列表（含隐藏）",
+            description = """
+                    返回全部未删除话题（含 `enabled=false` 的隐藏话题），按排序权重倒序。
+
+                    **每个话题带两个计数**：
+                    - `totalPosts`：该话题绑定的情绪标签下**全部**可见帖子数（不限时间窗）—— **删除校验依据**；
+                    - `recentPosts`：最近 7 天的帖子数（榜单口径，前端展示用）。
+
+                    **错误码**：`10003`（非管理员）。
+                    """)
+    @GetMapping("/admin/topics")
+    public Result<java.util.List<com.campus.treehole.dto.response.TopicAdminItemResponse>> listTopics() {
+        return Result.success(topicService.listForAdmin());
+    }
+
+    /**
+     * 新建话题 —— {@code POST /admin/topics}。
+     *
+     * <p><b>⭐ {@code emotionTag} 决定它是什么话题</b>：绑定标签 → 该话题下就是该标签的帖子
+     * （可筛选、删除前会校验）；不传 → 纯展示话题（没有帖子，可随时删）。
+     */
+    @Operation(summary = "新建话题",
+            description = """
+                    `code`（2-32 位小写字母/数字/_/-，唯一）与 `name`（1-32 字，唯一）必填；
+
+                    **`emotionTag` 决定话题性质**：
+                    - 传合法标签 → 该话题下 = 该标签的帖子（前端可筛选，删除前会校验是否还有帖子）
+                    - 不传 → 纯展示话题（计数恒 0，可随时删除）
+
+                    **错误码**：`10001`（编码/名称重复、标签非法）· `10003`（非管理员）。
+                    """)
+    @LogOperation(action = "CREATE_TOPIC", target = "topic", reason = "#request.code")
+    @PostMapping("/admin/topics")
+    public Result<com.campus.treehole.dto.response.TopicAdminItemResponse> createTopic(
+            @Valid @RequestBody com.campus.treehole.dto.request.TopicCreateRequest request) {
+        return Result.success(topicService.create(request));
+    }
+
+    /**
+     * 修改话题 —— {@code PUT /admin/topics/{id}}。
+     *
+     * <p><b>⚠️ 编码不可改</b>：它是话题的稳定标识（前端筛选、外链、统计都靠它）。
+     */
+    @Operation(summary = "修改话题",
+            description = """
+                    可改 `name` / `emotionTag` / `sortOrder` / `enabled`，**`code` 不可改**。
+
+                    **`emotionTag` 传空串 = 解绑**（话题变成纯展示话题）。
+                    **`enabled=false` = 隐藏**：用户端不再展示，但数据与关联都保留，随时可恢复。
+
+                    **错误码**：`10004`（话题不存在）· `10001`（名称重复、标签非法）· `10003`。
+                    """)
+    @LogOperation(action = "EDIT_TOPIC", target = "topic", targetId = "#id", reason = "管理员修改话题")
+    @PutMapping("/admin/topics/{id}")
+    public Result<com.campus.treehole.dto.response.TopicAdminItemResponse> updateTopic(
+            @PathVariable Long id,
+            @Valid @RequestBody com.campus.treehole.dto.request.TopicUpdateRequest request) {
+        return Result.success(topicService.update(id, request));
+    }
+
+    /**
+     * 删除话题 —— {@code DELETE /admin/topics/{id}}。
+     *
+     * <p><b>⭐⭐ 删除前必须检测"该话题下是否还有帖子"</b>：有则拒绝，提示改用隐藏。
+     * 原因：删掉一个还有内容的话题，会让这些内容失去分组入口，
+     * 用户看到的是"话题没了、帖子还在"——比"话题被隐藏"更让人困惑。
+     */
+    @Operation(summary = "删除话题（有帖子时拒绝）",
+            description = """
+                    **⭐⭐ 删除前会检测该话题下是否还有帖子**（绑定标签的全部可见帖子，不限时间窗）。
+                    - 有帖子 → `10001`，提示"该话题下仍有 N 条帖子，不能删除；请改为隐藏"
+                    - 无帖子（或纯展示话题）→ 软删除
+
+                    **错误码**：`10004`（话题不存在）· `10001`（仍有帖子）· `10003`。
+                    """)
+    @LogOperation(action = "DELETE_TOPIC", target = "topic", targetId = "#id", reason = "管理员删除话题")
+    @DeleteMapping("/admin/topics/{id}")
+    public Result<Void> deleteTopic(@PathVariable Long id) {
+        topicService.delete(id);
+        return Result.success(null);
     }
 }

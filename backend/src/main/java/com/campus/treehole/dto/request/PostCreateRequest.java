@@ -24,6 +24,17 @@ import java.util.List;
 @Data
 public class PostCreateRequest {
 
+    /**
+     * ⭐ 标题（≤60 字，选填）。
+     *
+     * <p><b>为什么选填而不是必填</b>：老客户端 / 第三方调用只传正文也能发帖，
+     * 未传时由正文前 24 字派生（见 {@code PostServiceImpl.normalizeTitle}）。
+     * <b>前端仍然强制用户填写</b>（1-60 字）—— 让作者自己提炼标题，
+     * 比让系统截一段"半截话"当标题体验好得多。
+     */
+    @Size(max = 60, message = "标题不能超过 60 字")
+    private String title;
+
     /** 正文：1-2000 字（与 {@code post.content} 的约束一致） */
     @NotBlank(message = "请输入内容")
     @Size(max = 2000, message = "内容不能超过 2000 字")

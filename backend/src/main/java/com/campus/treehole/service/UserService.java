@@ -109,6 +109,9 @@ public interface UserService {
      */
     CursorResult<FeedItemResponse> getMyFavorites(Long cursor, Integer size);
 
+    /** 我点赞的帖子 —— {@code GET /user/liked}（3.1.11，与收藏共用一套实现） */
+    CursorResult<FeedItemResponse> getMyLikedPosts(Long cursor, Integer size);
+
     /**
      * 隐私与通知偏好设置 —— 对应 {@code PUT /user/privacy}（3.1.9）。
      *

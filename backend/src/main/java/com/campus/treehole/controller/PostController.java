@@ -45,6 +45,8 @@ import org.springframework.web.bind.annotation.RestController;
 public class PostController {
 
     private final PostService postService;
+    /** ⭐ 话题榜改由运营实体提供（3.4.8 / 3.11.x），不再是"由情绪标签现算" */
+    private final com.campus.treehole.service.TopicService topicService;
 
     /**
      * 首页信息流 —— {@code GET /posts}（3.4.4）。
@@ -280,6 +282,55 @@ public class PostController {
     }
 
     /**
+     * 首页右栏「热门帖子」—— {@code GET /posts/hot}（3.4.7）。
+     *
+     * <p><b>⭐ 热度 = 点赞×3 + 评论×2 + 收藏×1</b>，只看**最近 7 天**的公开内容。
+     * 与首页列表共用同一套可见性过滤（围墙 + 状态白名单 + 已销毁 + 服务层兜底）。
+     */
+    @Operation(summary = "热门帖子（首页右栏）",
+            description = """
+                    按互动量加权排序的公开帖子：`like_count*3 + comment_count*2 + favorite_count` 倒序。
+
+                    **⭐ 时间窗 7 天**：不加窗口的话，热门会被几个月前的老帖永久占据。
+                    **⭐ 与列表同一套可见性**：屏蔽 / 待审 / 已销毁 / 已删除都不会出现。
+
+                    **参数**：`size` 默认 5、最大 20；未登录时必须传 `school`。
+
+                    **错误码**：`10001`（未登录且未传 `school`）。
+                    """)
+    @GetMapping("/hot")
+    public Result<java.util.List<com.campus.treehole.dto.response.HotPostItemResponse>> hotPosts(
+            @RequestParam(required = false) String school,
+            @RequestParam(required = false) Integer size) {
+        Long viewerUserId = UserContext.getUserIdOrNull();
+        return Result.success(postService.listHotPosts(viewerUserId, school, size));
+    }
+
+    /**
+     * 首页右栏「热门话题」—— {@code GET /posts/topics}（3.4.8）。
+     *
+     * <p><b>⭐ 本项目里"话题"就是情绪标签</b>：每帖都有、可点、可筛；
+     * 不需要为它新增话题表/话题页。排除 {@code none}（未标注不是一个话题）。
+     */
+    @Operation(summary = "热门话题（首页右栏）",
+            description = """
+                    最近 7 天本校各情绪标签的帖子数倒序（**排除"未标注"**），最多 6 个。
+
+                    返回 `tag` + `label` + `count`：前端拿 `tag` 直接调 `GET /posts?emotionTag=xxx` 即可筛选。
+
+                    **参数**：`size` 默认 6、最大 20；未登录时必须传 `school`。
+
+                    **错误码**：`10001`（未登录且未传 `school`）。
+                    """)
+    @GetMapping("/topics")
+    public Result<java.util.List<com.campus.treehole.dto.response.TopicItemResponse>> topics(
+            @RequestParam(required = false) String school,
+            @RequestParam(required = false) Integer size) {
+        // ⭐ 话题榜来自 topic 表（启用 + 排序），计数 = 最近 7 天该标签的帖子数
+        return Result.success(topicService.listPublic(UserContext.getUserIdOrNull(), school, size));
+    }
+
+    /**
      * 帖子详情 —— {@code GET /posts/{id}}（3.4.5）。
      *
      * <p><b>⭐⭐ 已销毁返回 {@code 20002} 而不是 {@code 10004} / 404（BR-062）</b>：
@@ -343,6 +394,7 @@ public class PostController {
                     **错误码**：`10004`（帖子 ID 查无记录）·
                     `20002`（已删除 / 已销毁 / 无权查看该状态的内容）。
                     """)
+
     @GetMapping("/{id}")
     public Result<PostDetailResponse> getPostDetail(@PathVariable Long id) {
         // ⭐ 公开接口：用 getUserIdOrNull（游客为 null → isAuthor / liked / favorited 恒 false）

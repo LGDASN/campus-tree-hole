@@ -16,6 +16,7 @@ import com.campus.treehole.dto.response.PostDetailResponse;
 import com.campus.treehole.entity.AiReply;
 import com.campus.treehole.mapper.AiReplyMapper;
 import com.campus.treehole.dto.response.FeedItemResponse;
+import com.campus.treehole.dto.response.HotPostItemResponse;
 import com.campus.treehole.dto.response.PostCreateResponse;
 import com.campus.treehole.dto.response.PostUpdateResponse;
 import com.campus.treehole.dto.response.WordCheckResult;
@@ -90,6 +91,13 @@ public class PostServiceImpl implements PostService {
     private final com.campus.treehole.config.SystemParams params;
     private final AuthService authService;
     private final CacheUtil cacheUtil;
+    /**
+     * 浏览记录（"常逛的帖子"，3.1.10）。
+     *
+     * <p><b>⭐ 为什么由详情接口驱动记录</b>：只有"真的打开了详情"才算去过一次 ——
+     * 列表滑动、搜索结果出现都不算，否则刷一遍首页就能把"常逛"榜单刷满。
+     */
+    private final com.campus.treehole.service.RecentPostService recentPostService;
 
     /** 发帖频率限制（BR-015）：10 帖/小时、30 帖/天 */
     private static final int POST_LIMIT_PER_HOUR = 10;
@@ -173,6 +181,32 @@ public class PostServiceImpl implements PostService {
         //    若返回错误码，用户会以为发帖失败而反复重试，产生大量重复待审内容。
         boolean needAudit = "intercept".equals(action);
 
+        // ---- 4.1 ⭐ 标题单独过一遍敏感词 ----
+        //    标题会出现在列表/热门区/详情顶部，**它和正文一样是公开内容**，
+        //    不能因为"只是标题"就绕过检测（否则违规词写进标题即可发布）。
+        String rawTitle = request.getTitle();
+        WordCheckResult titleCheck = null;
+        if (rawTitle != null && !rawTitle.isBlank()) {
+            titleCheck = wordFilterService.check(rawTitle);
+            if ("reject".equals(titleCheck.getAction())) {
+                log.warn("发帖标题被拒（命中 reject 级词条）：userId={}, 命中={}",
+                        userId, titleCheck.getMatches().stream()
+                                .filter(m -> "reject".equals(m.action()))
+                                .map(m -> m.category() + ":" + m.word())
+                                .limit(3).toList());
+                throw new BizException(ErrorCode.PARAM_ERROR, "标题包含违规信息，请修改后重试");
+            }
+            // 标题命中 intercept 也要进人工审核 —— 正文干净不代表标题干净
+            if ("intercept".equals(titleCheck.getAction())) {
+                needAudit = true;
+            }
+        }
+        // replace 档：标题命中处已打码，用检测后的文本；未传标题则由正文派生
+        String title = normalizeTitle(
+                titleCheck != null && "replace".equals(titleCheck.getAction())
+                        ? titleCheck.getText() : rawTitle,
+                checkResult.getText());
+
         // ---- 5. 解析匿名身份 ----
         IdentityView identity = resolveIdentity(request.getAnonymousIdentityId(), userId);
 
@@ -182,6 +216,8 @@ public class PostServiceImpl implements PostService {
         // ⭐ 学校取自用户账号，不从前端传 —— 否则用户可以传别的学校把内容投进他人的树洞
         post.setSchool(user.getSchool());
         post.setAnonymousIdentityId(identity.getId());
+        // ⭐ 标题：已去掉换行/多余空格；未传时由正文前 24 字派生（保证列表永远有标题可展示）
+        post.setTitle(title);
         // ⭐ 用 checkResult.getText() 而不是 request.getContent()：
         //    replace 档的命中处必须已替换为 *，否则"词库说要替换、结果原样存了"
         post.setContent(checkResult.getText());
@@ -216,7 +252,9 @@ public class PostServiceImpl implements PostService {
         //        因此 AI 的超时 / 失败 / 开关关闭都不会影响本次发帖的返回时间。
         //    ⚠️ 用 post.getContent() 而不是 request.getContent()：入库的是**经过 replace 处置后**的文本，
         //        识别应与最终内容一致（否则管理员看到的正文与 AI 识别的不一致）。
-        aiAuditService.auditAsync("post", post.getId(), post.getContent());
+        // ⭐ 标题也要送给 AI 识别：违规信息写进标题同样要能被发现，
+        //    且"标题 + 正文"才是这条内容完整的语义
+        aiAuditService.auditAsync("post", post.getId(), post.getTitle() + "\n" + post.getContent());
 
         // ---- 10. ⭐ 登记暖心回复（异步；命中拦截级/负面情绪且无评论时才生成）----
         //    ⚠️ 传入的是**检测动作**（不是 action 字符串里的大小写随手写）与**用户自选情绪**：
@@ -317,8 +355,7 @@ public class PostServiceImpl implements PostService {
             throw new BizException(ErrorCode.PARAM_ERROR, "没有需要修改的内容");
         }
 
-        // ---- 5. 重跑敏感词检测（仅当改了正文）----
-        //    ⭐⭐ 这是本节的核心：不重跑检测就存在
+        // ---- 5. 重跑敏感词检测（仅当改了正文）----        //    ⭐⭐ 这是本节的核心：不重跑检测就存在
         //       "先发正常内容、审核通过后再改成违规内容"的绕过路径
         WordCheckResult checkResult = null;
         boolean contentChanged = request.getContent() != null;
@@ -339,12 +376,31 @@ public class PostServiceImpl implements PostService {
             }
         }
 
+        // ---- 5.1 标题同样重跑检测 ----
+        //    原理与正文一致：不重跑就存在"先发正常标题、过审后改成违规标题"的绕过路径，
+        //    而标题恰恰是列表与热门区**唯一展示**的字段。
+        boolean titleChanged = request.getTitle() != null;
+        String newTitle = null;
+        if (titleChanged) {
+            WordCheckResult titleCheck = wordFilterService.check(request.getTitle());
+            String titleAction = titleCheck.getAction();
+            if ("reject".equals(titleAction) || "intercept".equals(titleAction)) {
+                log.warn("⭐ 编辑标题被拒（命中 {} 级词条），原内容保持不变：postId={}, userId={}",
+                        titleAction, postId, userId);
+                return buildRejectedResponse(post, titleAction);
+            }
+            newTitle = normalizeTitle(titleCheck.getText(), null);
+        }
+
         // ---- 6. 应用修改 ----
         LocalDateTime now = LocalDateTime.now();
 
         if (contentChanged) {
             // ⭐ 用检测处置后的文本（replace 档命中处已打码）
             post.setContent(checkResult.getText());
+        }
+        if (titleChanged) {
+            post.setTitle(newTitle);
         }
         if (request.getEmotionTag() != null) {
             post.setEmotionTag(normalizeEmotionTag(request.getEmotionTag()));
@@ -607,7 +663,11 @@ public class PostServiceImpl implements PostService {
                 // ③ 状态白名单（白名单而非排除法，见 visibleStatuses 的说明）
                 .in(Post::getStatus, visibleStatuses())
                 // ④ 未销毁
-                .isNull(Post::getDestroyedAt);
+                .isNull(Post::getDestroyedAt)
+                // ⑤ ⭐ 未到期：TTL 到点即不可见，**不依赖定时任务**
+                //    （销毁任务可能停摆或延迟；若只看 status='destroyed'，到期内容会继续露在列表里）
+                .and(w -> w.isNull(Post::getDestroyAt)
+                        .or().gt(Post::getDestroyAt, LocalDateTime.now()));
 
         // ② 已屏蔽用户（黑名单）—— 当前无屏蔽表，此处预留
         applyBlockedUserFilter(wrapper, viewerUserId);
@@ -679,6 +739,10 @@ public class PostServiceImpl implements PostService {
         if (posts.isEmpty()) {
             return CursorResult.empty();
         }
+
+        // ⭐⭐ 防御式兜底：SQL 已用状态白名单过滤，这里再挡一次
+        //    （"屏蔽后仍出现在别人列表"是最伤信任的 bug，值得多一道保证）
+        posts = enforcePubliclyVisible(posts, "首页");
 
         // ---- 组装卡片（全部批量查询，见 assembleFeedItems）----
         List<FeedItemResponse> items = assembleFeedItems(posts, viewerUserId);
@@ -771,6 +835,7 @@ public class PostServiceImpl implements PostService {
                 item.setDisplayName(ai.getDisplayName());
                 item.setAvatarSeed(ai.getAvatarSeed());
             }
+            item.setTitle(p.getTitle());
             item.setContent(p.getContent());
             item.setImages(imageMap.getOrDefault(p.getId(), List.of()));
             item.setEmotionTag(p.getEmotionTag());
@@ -806,6 +871,39 @@ public class PostServiceImpl implements PostService {
      */
     private List<String> visibleStatuses() {
         return List.of(PostStatus.PUBLISHED.getCode(), PostStatus.SELF_ONLY.getCode());
+    }
+
+    /**
+     * ⭐⭐ 防御式可见性过滤（首页 / 搜索共用）。
+     *
+     * <p>SQL 侧已用状态白名单过滤过，这里再按 {@code status} 兜一道 ——
+     * <b>"被屏蔽的帖子仍出现在别人列表里"是本项目最伤信任的一类 bug</b>
+     * （用户只会认为平台在糊弄他），为此多一次内存判断是划算的。
+     *
+     * <p>⚠️ 一旦这里真的过滤掉东西，说明 SQL 漏了 —— 记 <b>error</b> 日志让它暴露，
+     * 而不是静默地"看起来正常"。
+     */
+    private List<Post> enforcePubliclyVisible(List<Post> posts, String scene) {
+        List<Post> kept = new ArrayList<>(posts.size());
+        for (Post p : posts) {
+            String status = p.getStatus();
+            boolean expired = p.getDestroyAt() != null
+                    && p.getDestroyAt().isBefore(LocalDateTime.now());
+            if (PostStatus.PUBLISHED.getCode().equals(status)
+                    || PostStatus.SELF_ONLY.getCode().equals(status)) {
+                if (expired) {
+                    // ⭐ TTL 已到点、但定时任务还没把它改成 destroyed —— 这一条不能出现在列表里
+                    log.warn("⭐ 列表兜底命中：内容已到期但状态未更新，postId={}, destroyAt={}",
+                            p.getId(), p.getDestroyAt());
+                    continue;
+                }
+                kept.add(p);
+            } else {
+                log.error("⭐⭐ 可见性兜底命中（SQL 层漏了过滤）：场景={}, postId={}, status={}",
+                        scene, p.getId(), status);
+            }
+        }
+        return kept;
     }
 
     /**
@@ -944,6 +1042,124 @@ public class PostServiceImpl implements PostService {
         return cursor;
     }
 
+    // ==================================================================================
+    //  标题规范化（3.4.1）
+    // ==================================================================================
+
+    /** 标题上限（与 {@code post.title} 的 VARCHAR(60) 一致） */
+    private static final int TITLE_MAX_LENGTH = 60;
+
+    /** 未传标题时从正文派生的长度（够看清意图，又不至于把正文抄一遍） */
+    private static final int TITLE_DERIVED_LENGTH = 24;
+
+    /**
+     * 规范化标题：压掉换行/连续空白，超长截断；**没传标题时由正文派生**。
+     *
+     * <p><b>⭐⭐ 为什么要允许"没传标题"</b>：
+     * <ul>
+     *   <li>老数据（本字段是后加的）与第三方调用只传正文时不该直接失败；</li>
+     *   <li>但**列表/热门区必须始终有标题可展示** —— 否则会出现"一条没有标题的帖子"，
+     *       排版塌陷。派生规则保证"永远有值"。</li>
+     * </ul>
+     * 前端仍然强制用户填标题（1-60 字）：作者自己提炼的标题 > 系统截一段正文。
+     */
+    private String normalizeTitle(String title, String content) {
+        String t = title == null ? "" : title.replaceAll("\\s+", " ").trim();
+        if (!t.isEmpty()) {
+            return t.length() <= TITLE_MAX_LENGTH
+                    ? t : t.substring(0, TITLE_MAX_LENGTH);
+        }
+        String c = content == null ? "" : content.replaceAll("\\s+", " ").trim();
+        if (c.isEmpty()) {
+            // 正文已被 @NotBlank 保证非空，这里只是防御
+            return "无标题";
+        }
+        return c.length() <= TITLE_DERIVED_LENGTH
+                ? c : c.substring(0, TITLE_DERIVED_LENGTH) + "…";
+    }
+
+    // ==================================================================================
+    //  首页右栏：热门帖子 3.4.7 / 热门话题 3.4.8
+    // ==================================================================================
+    /** 热门的统计时间窗（天）：不加窗口，右栏会被历史老帖永久占据 */
+    private static final int HOT_WINDOW_DAYS = 7;
+
+    /** 右栏默认条数 */
+    private static final int DEFAULT_RAIL_SIZE = 5;
+    private static final int MAX_RAIL_SIZE = 20;
+
+    /** 右栏摘要长度（比正文窄，30 字够判断要不要点） */
+    private static final int RAIL_SNIPPET_LENGTH = 30;
+
+    @Override
+    public List<HotPostItemResponse> listHotPosts(Long viewerUserId, String school, Integer size) {
+        String wall = resolveSchoolWall(viewerUserId, school);
+        int limit = normalizeRailSize(size, DEFAULT_RAIL_SIZE);
+
+        // ⭐ 与首页列表共用 buildVisiblePostQuery：围墙 + 状态白名单 + 未销毁
+        LambdaQueryWrapper<Post> wrapper = buildVisiblePostQuery(wall, viewerUserId, null);
+        wrapper.ge(Post::getCreatedAt, LocalDateTime.now().minusDays(HOT_WINDOW_DAYS));
+        // ⚠️ 加权排序只能用显式 SQL 片段：条件构造器写不出带运算的 ORDER BY
+        wrapper.last("ORDER BY (like_count * 3 + comment_count * 2 + favorite_count) DESC, "
+                + "id DESC LIMIT " + limit);
+
+        List<Post> posts = enforcePubliclyVisible(postMapper.selectList(wrapper), "热门");
+        if (posts.isEmpty()) {
+            return List.of();
+        }
+
+        Map<Long, String> nameByIdentity = loadRailDisplayNames(posts);
+        List<HotPostItemResponse> result = new ArrayList<>(posts.size());
+        for (Post p : posts) {
+            HotPostItemResponse item = new HotPostItemResponse();
+            item.setPostId(p.getId());
+            item.setDisplayName(nameByIdentity.get(p.getAnonymousIdentityId()));
+            item.setTitle(p.getTitle());
+            item.setContentSnippet(railSnippet(p.getContent()));
+            item.setLikeCount(p.getLikeCount());
+            item.setCommentCount(p.getCommentCount());
+            result.add(item);
+        }
+        return result;
+    }
+
+
+    /** 右栏批量取昵称（只 select display_name 一列，不读 user_id） */
+    private Map<Long, String> loadRailDisplayNames(List<Post> posts) {
+        Set<Long> identityIds = new java.util.HashSet<>();
+        for (Post p : posts) {
+            if (p.getAnonymousIdentityId() != null) {
+                identityIds.add(p.getAnonymousIdentityId());
+            }
+        }
+        if (identityIds.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> map = new HashMap<>();
+        for (AnonymousIdentity ai : anonymousIdentityMapper.selectList(
+                new LambdaQueryWrapper<AnonymousIdentity>()
+                        .select(AnonymousIdentity::getId, AnonymousIdentity::getDisplayName)
+                        .in(AnonymousIdentity::getId, identityIds))) {
+            map.put(ai.getId(), ai.getDisplayName());
+        }
+        return map;
+    }
+
+    private int normalizeRailSize(Integer size, int defaultSize) {
+        if (size == null || size <= 0) {
+            return defaultSize;
+        }
+        return Math.min(size, MAX_RAIL_SIZE);
+    }
+
+    private String railSnippet(String content) {
+        if (content == null) {
+            return "";
+        }
+        String s = content.replaceAll("\\s+", " ").trim();
+        return s.length() <= RAIL_SNIPPET_LENGTH ? s : s.substring(0, RAIL_SNIPPET_LENGTH) + "…";
+    }
+
     /**
      * 归一化情绪标签筛选值。
      *
@@ -954,8 +1170,7 @@ public class PostServiceImpl implements PostService {
      */
     private String normalizeFeedEmotionTag(String emotionTag) {
         if (emotionTag == null || emotionTag.isBlank()) {
-            return null;
-        }
+            return null;        }
         EmotionTag e = EmotionTag.fromCode(emotionTag.trim());
         return e == null ? null : e.getCode();
     }
@@ -1077,6 +1292,9 @@ public class PostServiceImpl implements PostService {
             return CursorResult.empty();
         }
 
+        // ⭐⭐ 与首页同一道兜底过滤
+        posts = enforcePubliclyVisible(posts, "搜索");
+
         // ---- 6. 组装卡片（复用信息流的批量查询，零 N+1）----
         List<FeedItemResponse> items = assembleFeedItems(posts, viewerUserId);
         log.debug("搜索命中：keyword={}, 学校={}, 方式={}, 返回 {} 条",
@@ -1175,8 +1393,13 @@ public class PostServiceImpl implements PostService {
         // ⭐⭐ 已销毁：对**所有人**（含作者）都返回 20002 而不是 10004。
         //    理由见 PostService.getPostDetail 的注释（BR-062）：
         //    销毁是用户自己设的预期行为，不是"链接坏了"。
+        // ⚠️ 除了"已销毁标记"，还要看**是否已到点**：
+        //    TTL 到点时定时任务可能还没跑，但用户视角这条内容已经该消失了。
+        boolean ttlExpired = post.getDestroyAt() != null
+                && post.getDestroyAt().isBefore(LocalDateTime.now());
         if (post.getDestroyedAt() != null
-                || PostStatus.DESTROYED.getCode().equals(post.getStatus())) {
+                || PostStatus.DESTROYED.getCode().equals(post.getStatus())
+                || ttlExpired) {
             throw new BizException(ErrorCode.CONTENT_STATUS_INVALID, "内容已销毁");
         }
 
@@ -1196,6 +1419,7 @@ public class PostServiceImpl implements PostService {
         // ---- 4. 组装详情 ----
         PostDetailResponse resp = new PostDetailResponse();
         resp.setPostId(post.getId());
+        resp.setTitle(post.getTitle());
         resp.setContent(post.getContent());
         resp.setEmotionTag(post.getEmotionTag());
         resp.setIpRegion(post.getIpRegion());
@@ -1233,6 +1457,17 @@ public class PostServiceImpl implements PostService {
 
         // AI 回复（⭐⭐ 只有过审的才返回）
         resp.setAiReply(loadPassedAiReply(postId));
+
+        // ⭐ 记录一次浏览（"常逛的帖子"，3.1.10）：
+        //    只记登录用户、且不是作者本人（自己的帖子不该占据"常逛"）；
+        //    失败只记日志 —— 详情页打不开才是事故，少一条浏览记录不是。
+        if (viewerUserId != null && !isAuthor) {
+            try {
+                recentPostService.recordView(viewerUserId, postId);
+            } catch (Exception e) {
+                log.warn("记录浏览失败（不影响详情返回）：userId={}, postId={}", viewerUserId, postId, e);
+            }
+        }
 
         return resp;
     }

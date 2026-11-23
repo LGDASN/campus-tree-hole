@@ -219,6 +219,35 @@ class UserCenterApiTest {
     }
 
     @Test
+    @DisplayName("⭐⭐ 原帖被屏蔽后，「我的评论」不再下发正文摘要（否则成了取被屏蔽内容的侧门）")
+    void blockedPostSnippetIsMasked() throws Exception {
+        String a = register(PHONE_A);
+        Long postId = createPost(a, "随后会被屏蔽");
+        Long commentId = addComment(a, postId, "这条评论属于一个随后被屏蔽的帖子");
+
+        // 模拟审核处置：帖子被置为 blocked，并按 3.8.3 暂停 TTL
+        jdbcTemplate.update("UPDATE post SET status='blocked', destroy_at=NULL WHERE id=?", postId);
+
+        JsonNode res = myComments(a, "size", "10");
+        assertEquals(0, res.path("code").asInt(), "应成功：" + res);
+
+        JsonNode item = findComment(res, commentId);
+        assertNotNull(item, "评论仍要出现在「我的评论」里（用户得知道自己评论过），只是内容不可见");
+
+        JsonNode post = item.path("post");
+        assertEquals("blocked", post.path("status").asText(),
+                "⭐ 必须把原帖状态给前端 —— 前端据此置灰且禁止跳转");
+        assertTrue(post.path("contentSnippet").isNull() || post.path("contentSnippet").isMissingNode(),
+                "⭐⭐ 被屏蔽帖的正文摘要不得下发 —— 摘要就是正文（截断 30 字），"
+                        + "否则所有评论过它的人仍能读到开头，等于绕开可见性控制：" + post);
+
+        // 用例内自洽：恢复为公开（cleanUp 也会按内容前缀清理）
+        jdbcTemplate.update("UPDATE post SET status='published' WHERE id=?", postId);
+
+        System.out.println("[user-center] ✅ 屏蔽帖的评论摘要已脱敏（status=blocked，snippet=null）");
+    }
+
+    @Test
     @DisplayName("⭐⭐ 删帖会连带隐藏评论 → 该评论不再出现在「我的评论」")
     void commentsHiddenWhenPostDeleted() throws Exception {
         String a = register(PHONE_A);

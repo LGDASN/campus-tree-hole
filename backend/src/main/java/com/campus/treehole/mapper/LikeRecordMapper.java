@@ -2,6 +2,8 @@ package com.campus.treehole.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.campus.treehole.entity.LikeRecord;
+import org.apache.ibatis.annotations.Param;
+import org.apache.ibatis.annotations.Select;
 
 /**
  * 点赞与收藏 Mapper —— 继承 MyBatis-Plus {@link BaseMapper}。
@@ -30,4 +32,17 @@ import com.campus.treehole.entity.LikeRecord;
  * 否则会出现"取消两次 → 计数减两次"的脏数据。
  */
 public interface LikeRecordMapper extends BaseMapper<LikeRecord> {
+/**
+     * 统计"我收藏 / 我点赞"的**仍然可见**的帖子数（个人主页统计，3.1.4）。
+     *
+     * <p><b>⭐⭐ 为什么不能直接 {@code selectCount}</b>：{@code like_record} 的行不会随帖子
+     * 删除而清理（软删除只改 {@code post.deleted_at}）。直接数行数会出现
+     * **"收藏 3 条、列表却是空的"** —— 用户只会认为功能坏了。
+     * 因此计数与列表必须用**同一套可见性条件**（{@code published} + 未删除 + 未销毁）。
+     */
+    @Select("SELECT COUNT(*) FROM like_record lr "
+            + "INNER JOIN post p ON p.id = lr.target_id "
+            + "WHERE lr.user_id = #{userId} AND lr.target_type = 'post' AND lr.type = #{type} "
+            + "AND p.deleted_at IS NULL AND p.status = 'published' AND p.destroyed_at IS NULL")
+    long countVisibleByType(@Param("userId") Long userId, @Param("type") String type);
 }

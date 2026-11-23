@@ -16,6 +16,7 @@ import com.campus.treehole.entity.LikeRecord;
 import com.campus.treehole.entity.Post;
 import com.campus.treehole.entity.PostImage;
 import com.campus.treehole.entity.User;
+import com.campus.treehole.enums.PostStatus;
 import com.campus.treehole.mapper.AnonymousIdentityMapper;
 import com.campus.treehole.mapper.CommentMapper;
 import com.campus.treehole.mapper.LikeRecordMapper;
@@ -92,6 +93,20 @@ public class UserServiceImpl implements UserService {
         response.setCommentCount(countMyComments(userId));
         response.setFavoriteCount(countMyFavorites(userId));
 
+        // ⭐ 个人主页的三个统计（3.1.4 补充）
+        //   likeReceived：我收到的赞（自己帖子 like_count 之和）——"获赞"
+        //   likedCount：我点出的赞（like_record 条数）——"点赞"Tab 的角标
+        //   joinedAt：加入时间 —— 主页显示"加入 X 天"
+        response.setLikeReceived(postMapper.sumLikeCountByOwner(userId));
+        response.setLikedCount(likeRecordMapper.countVisibleByType(userId, "like"));
+        response.setJoinedAt(user.getCreatedAt());
+
+        // ⭐ 通知偏好回显（3.1.4 补充）：设置页用它做初值，前端不再维护本地镜像。
+        //    审核类通知不在这里 —— 它恒开，且 user 表根本没有该列（FR-NOTI-005）。
+        response.setLikeNotify(isOn(user.getLikeNotify()));
+        response.setFavoriteNotify(isOn(user.getFavoriteNotify()));
+        response.setCommentNotify(isOn(user.getCommentNotify()));
+
         log.debug("查询当前用户信息：userId={}, postCount={}, commentCount={}, favoriteCount={}",
                 userId, response.getPostCount(), response.getCommentCount(), response.getFavoriteCount());
         return response;
@@ -159,9 +174,8 @@ public class UserServiceImpl implements UserService {
      * 否则换个帖子拿到新身份就能重复收藏）。
      */
     private Long countMyFavorites(Long userId) {
-        return likeRecordMapper.selectCount(new LambdaQueryWrapper<LikeRecord>()
-                .eq(LikeRecord::getUserId, userId)
-                .eq(LikeRecord::getType, "favorite"));
+        // ⭐ 与列表用同一套可见性条件：否则会出现"收藏 3 条、列表是空的"
+        return likeRecordMapper.countVisibleByType(userId, "favorite");
     }
 
     // ==================================================================================
@@ -375,6 +389,7 @@ public class UserServiceImpl implements UserService {
     private MyPostItemResponse toItem(Post p, Map<Long, String> nameByIdentity,
                                       Map<Long, Integer> imageCountByPost) {
         MyPostItemResponse item = new MyPostItemResponse();
+        item.setTitle(p.getTitle());
         item.setPostId(p.getId());
         item.setDisplayName(nameByIdentity.getOrDefault(p.getAnonymousIdentityId(), "匿名用户"));
         item.setContent(p.getContent());
@@ -466,6 +481,11 @@ public class UserServiceImpl implements UserService {
     private Integer toFlag(Boolean value) {
         return Boolean.TRUE.equals(value) ? 1 : 0;
     }
+
+    /** {@code TINYINT(1)} → {@code Boolean}：读侧与写侧的 {@link #toFlag} 对称 */
+    private Boolean isOn(Integer flag) {
+        return flag != null && flag == 1;
+    }
     // ==================================================================================
     //  3.1.7 我的评论
     // ==================================================================================
@@ -526,8 +546,16 @@ public class UserServiceImpl implements UserService {
             } else {
                 MyCommentItemResponse.PostBrief brief = new MyCommentItemResponse.PostBrief();
                 brief.setPostId(post.getId());
-                brief.setContentSnippet(snippet(post.getContent(), 30));
-                // ⭐ 状态一定要给：destroyed / blocked 的帖子，前端应把评论置灰且不可跳转
+                // ⭐⭐ 只有 published 才下发摘要：**摘要就是正文**（截断 30 字）。
+                //    帖子被"屏蔽 / 待审"后若还能从「我的评论」读到正文，
+                //    等于给可见性控制开了个侧门 —— 审核员刚屏蔽的内容，
+                //    所有评论过它的人仍能在自己的评论列表里看到开头 30 字。
+                //    非公开状态只给 status，前端据此置灰并提示"原帖已不可见"。
+                brief.setTitle(post.getTitle());
+        brief.setContentSnippet(PostStatus.PUBLISHED.getCode().equals(post.getStatus())
+                        ? snippet(post.getContent(), 30)
+                        : null);
+                // ⭐ 状态一定要给：published 以外（destroyed / blocked / pending）前端都要置灰且不可跳转
                 brief.setStatus(post.getStatus());
                 item.setPost(brief);
             }
@@ -537,11 +565,31 @@ public class UserServiceImpl implements UserService {
     }
 
     // ==================================================================================
-    //  3.1.8 我的收藏
+    //  3.1.8 我的收藏 / 3.1.11 我点赞的帖子
     // ==================================================================================
 
     @Override
     public CursorResult<FeedItemResponse> getMyFavorites(Long cursor, Integer size) {
+        return listByLikeType("favorite", cursor, size);
+    }
+
+    @Override
+    public CursorResult<FeedItemResponse> getMyLikedPosts(Long cursor, Integer size) {
+        return listByLikeType("like", cursor, size);
+    }
+
+    /**
+     * 按 {@code like_record.type} 列出"我收藏 / 我点赞"的帖子。
+     *
+     * <p><b>⭐⭐ 两个列表共用一份实现</b>：收藏与点赞的数据形状完全一样（同表、同游标语义、
+     * 同一套可见性过滤）。复制一份只会让"屏蔽内容过滤"这类规则在两边慢慢分叉 ——
+     * 而那正是最容易漏的地方。
+     *
+     * <p><b>⚠️ 游标用 {@code like_record.id} 而不是 {@code post.id}</b>：
+     * 列表按"收藏/点赞时间倒序"，若用帖子 ID 当游标，翻页会出现重复或漏项
+     * （这种 bug 只在翻页时暴露，最难发现）。
+     */
+    private CursorResult<FeedItemResponse> listByLikeType(String type, Long cursor, Integer size) {
         Long userId = UserContext.requireUserId();
         int pageSize = normalizeSize(size);
 
@@ -549,7 +597,7 @@ public class UserServiceImpl implements UserService {
         LambdaQueryWrapper<LikeRecord> favWrapper = new LambdaQueryWrapper<LikeRecord>()
                 .eq(LikeRecord::getUserId, userId)
                 .eq(LikeRecord::getTargetType, "post")
-                .eq(LikeRecord::getType, "favorite")
+                .eq(LikeRecord::getType, type)
                 .orderByDesc(LikeRecord::getId);
         if (cursor != null) {
             // ⚠️ 用收藏记录的 id 作游标：若用 post.id，"收藏时间顺序"与"游标顺序"不一致，
@@ -597,6 +645,7 @@ public class UserServiceImpl implements UserService {
             FeedItemResponse item = new FeedItemResponse();
             item.setPostId(p.getId());
             item.setDisplayName(nameByIdentity.get(p.getAnonymousIdentityId()));
+            item.setTitle(p.getTitle());
             item.setContent(p.getContent());
             item.setImages(imagesByPost.getOrDefault(p.getId(), List.of()));
             item.setEmotionTag(p.getEmotionTag());
@@ -682,7 +731,15 @@ public class UserServiceImpl implements UserService {
      * 文档建议"实现为过滤掉，前端无需特殊处理"。
      */
     private boolean isVisibleInFavorites(Post post) {
-        return "published".equals(post.getStatus());
+        if (!"published".equals(post.getStatus())) {
+            return false;
+        }
+        // ⭐ 到期即不可见（与首页同一口径；不依赖销毁任务是否跑过）
+        if (post.getDestroyAt() != null
+                && post.getDestroyAt().isBefore(java.time.LocalDateTime.now())) {
+            return false;
+        }
+        return post.getDestroyedAt() == null;
     }
 
     /** 截断正文为摘要（避免把整篇内容塞进列表） */

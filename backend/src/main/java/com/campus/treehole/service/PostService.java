@@ -4,10 +4,12 @@ import com.campus.treehole.common.result.CursorResult;
 import com.campus.treehole.dto.request.PostCreateRequest;
 import com.campus.treehole.dto.request.PostUpdateRequest;
 import com.campus.treehole.dto.response.FeedItemResponse;
+import com.campus.treehole.dto.response.HotPostItemResponse;
 import com.campus.treehole.dto.response.PostCreateResponse;
 import com.campus.treehole.dto.response.PostDetailResponse;
 import com.campus.treehole.dto.response.PostInteractionResponse;
 import com.campus.treehole.dto.response.PostUpdateResponse;
+import java.util.List;
 
 /**
  * 帖子服务（《接口文档.md》3.4）—— 本项目的核心业务。
@@ -299,4 +301,20 @@ public interface PostService {
      */
     CursorResult<FeedItemResponse> searchPosts(Long viewerUserId, String school,
                                                String keyword, Long cursor, Integer size);
+
+    /**
+     * 首页右栏「热门帖子」—— {@code GET /posts/hot}（3.4.7）。
+     *
+     * <p><b>⭐ 热度 = 点赞×3 + 评论×2 + 收藏×1</b>，且只统计<b>最近 7 天</b>的公开内容。
+     * 权重不同是因为三种互动的成本不同：点赞几乎零成本，评论要打字，收藏代表"想回看"。
+     * <b>不加时间窗的话，热门会被几个月前的老帖永久占据</b> —— 右栏就成了"历史总榜"。
+     *
+     * <p><b>⭐ 与列表共用同一套可见性过滤</b>（围墙 + 状态白名单 + 未销毁 + 服务层兜底），
+     * 不允许热门另写一套 SQL —— 否则被屏蔽的内容会从右栏漏出来。
+     *
+     * @param viewerUserId 访问者；{@code null} 为游客
+     * @param school       学校；未登录时必传
+     * @param size         条数，默认 5、最大 20
+     */
+    List<HotPostItemResponse> listHotPosts(Long viewerUserId, String school, Integer size);
 }

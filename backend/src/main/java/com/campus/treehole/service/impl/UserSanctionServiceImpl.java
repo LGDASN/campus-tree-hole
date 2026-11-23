@@ -1,5 +1,6 @@
 package com.campus.treehole.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.campus.treehole.common.exception.BizException;
 import com.campus.treehole.common.exception.ErrorCode;
@@ -38,6 +39,7 @@ public class UserSanctionServiceImpl implements UserSanctionService {
         if (userId == null) {
             throw new BizException(ErrorCode.PARAM_ERROR, "处罚对象不能为空");
         }
+        assertNotAdministrator(userId, "禁言");
         if (days < 1 || days > MAX_BAN_DAYS) {
             throw new BizException(ErrorCode.PARAM_ERROR, "禁言天数只能是 1~" + MAX_BAN_DAYS);
         }
@@ -56,6 +58,7 @@ public class UserSanctionServiceImpl implements UserSanctionService {
         if (userId == null) {
             throw new BizException(ErrorCode.PARAM_ERROR, "处罚对象不能为空");
         }
+        assertNotAdministrator(userId, "永久封禁");
         // ⚠️ ban_until 必须**显式写成 NULL**：updateById 会跳过 null 字段，
         //    于是"永久封禁"仍留着旧的解禁时间 —— 用户会以为过几天就能说话。
         userMapper.update(null, new LambdaUpdateWrapper<User>()
@@ -71,11 +74,52 @@ public class UserSanctionServiceImpl implements UserSanctionService {
         if (userId == null) {
             throw new BizException(ErrorCode.PARAM_ERROR, "处罚对象不能为空");
         }
+        assertNotAdministrator(userId, "限流");
         userMapper.update(null, new LambdaUpdateWrapper<User>()
                 .eq(User::getId, userId)
                 .set(User::getStatus, "limited"));
         log.info("限流生效：userId={}", userId);
     }
+
+    /**
+     * ⭐ 保护性约束：**不能处置管理员账号**（《接口文档.md》3.8.3 / 3.11.2 / 4.4）。
+     *
+     * <p><b>为什么这道闸必须装在这里，而不是装在 {@code AuditServiceImpl}</b>：
+     * 审核模块被硬约束禁止触碰 {@code user} 表（「拿不到 user 表就写不出泄露 userId 的代码」），
+     * 因此它<b>没有能力</b>判断"这个作者是不是管理员"。角色判断只能发生在
+     * 「唯一有权限改 user 表」的这个房间里。否则审核路径就是绕过保护的后门：
+     * 管理员发过内容 → 被举报 → 审核员处置时选 {@code ban} → 管理员被永久封禁，无法恢复。
+     *
+     * <p><b>为什么只管 {@code mute/banPermanently/limit}、不管 {@link #applyStatus}</b>：
+     * 那三个入口的调用方是审核路径（它没有策略层）；而 {@code applyStatus} 的调用方是
+     * 管理端，已经在 {@code AdminServiceImpl#updateUserStatus} 里做了同一道校验。
+     * 两处各守一侧、互不重复，也不用担心将来多一条写入路径 —— 因为改 user 表只有这里能改。
+     *
+     * <p><b>为什么不用 {@code selectById}</b>：那会把 {@code password_hash} 读进内存。
+     * 这里只取 {@code role} 一列，与"审核端只 select 必要列"是同一个原则。
+     *
+     * @param userId 目标用户；查不到时<b>不在这里报错</b>（保持原行为：后续 UPDATE 影响 0 行）
+     * @param action 动作名，仅用于日志
+     */
+    private void assertNotAdministrator(Long userId, String action) {
+        // ⚠️ 这里用 QueryWrapper + 显式列名，而不是 LambdaQueryWrapper：
+        //    ① 只取 role 一列的需求用字符串列名更直观；
+        //    ② LambdaQueryWrapper 依赖 MyBatis-Plus 的 lambda 缓存（由 Spring 上下文初始化），
+        //       在没有容器的单元测试里会抛 "can not find lambda cache for this entity" ——
+        //       这条保护逻辑必须有测试兜着，不能因为"测不了"而放弃覆盖。
+        User target = userMapper.selectOne(new QueryWrapper<User>()
+                .select("id", "role")
+                .eq("id", userId));
+        if (target == null) {
+            return;
+        }
+        if ("admin".equals(target.getRole())) {
+            log.warn("⭐ 拦截一次针对管理员账号的处罚：action={}, targetId={}", action, userId);
+            throw new BizException(ErrorCode.FORBIDDEN,
+                    "不能处置管理员账号 —— 这是防止误操作把自己或同伴封禁的最后一道闸");
+        }
+    }
+
     /**
      * 任意状态设置（管理端 3.11.2）。
      *

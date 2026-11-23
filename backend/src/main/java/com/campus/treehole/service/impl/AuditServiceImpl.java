@@ -28,7 +28,9 @@ import com.campus.treehole.entity.AuditTask;
 import com.campus.treehole.entity.Comment;
 import com.campus.treehole.entity.Post;
 import com.campus.treehole.entity.PostImage;
+import com.campus.treehole.entity.OperationLog;
 import com.campus.treehole.entity.Report;
+import com.campus.treehole.security.UserContext;
 import com.campus.treehole.enums.AuditPriority;
 import com.campus.treehole.enums.AuditSource;
 import com.campus.treehole.mapper.AnonymousIdentityMapper;
@@ -38,6 +40,7 @@ import com.campus.treehole.mapper.PostImageMapper;
 import com.campus.treehole.mapper.PostMapper;
 import com.campus.treehole.mapper.ReportMapper;
 import com.campus.treehole.service.AuditService;
+import org.springframework.transaction.annotation.Transactional;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
@@ -83,6 +86,8 @@ public class AuditServiceImpl implements AuditService {
     private final UserSanctionService userSanctionService;
     private final AuthService authService;
     private final com.fasterxml.jackson.databind.ObjectMapper objectMapper;
+    /** 审核侧（含 AI 自动处置）的操作留痕统一走它 —— 规范禁止手工 insert operation_log */
+    private final com.campus.treehole.service.OperationLogService operationLogService;
 
     /** 分页默认 / 最大条数 */
     private static final int DEFAULT_SIZE = 20;
@@ -632,7 +637,23 @@ public class AuditServiceImpl implements AuditService {
     // ==================================================================================
 
     @Override
+    @Transactional(rollbackFor = Exception.class)
     public AuditHandleResponse handleTask(Long taskId, Long auditorId, AuditHandleRequest request) {
+        // ⭐⭐⭐ 事务边界（《开发流程文档.md》4.2 / 4.5）：
+        //    第 3 步"置 done"、第 4 步"处置内容/账号/重算 TTL"、第 5 步"通知作者"必须在**同一个事务**里。
+        //    否则 markDoneIfPending 在自动提交下先生效，一旦 applyDisposition 抛错，
+        //    就会留下「任务已 done、内容却没处置」的半截状态 —— 而且再调一次
+        //    会因为 markDoneIfPending 返回 0 而报 20006，**这条任务再也处置不了**。
+        //
+        //    ⚠️ 为什么加了事务也不违反"通知失败不回滚处置"：
+        //    notifyAuthor() 内部 catch 了所有异常（只返回 boolean 并 log.error），
+        //    异常不会冒出方法边界，因此不会把事务标记成回滚。通知插不进去时，
+        //    处置照常提交，只是这次没有通知 —— 与设计取舍一致。
+        //
+        //    ⚠️ 并发语义不变甚至更稳：两个审核员同时处置时，第二个人在
+        //    UPDATE ... WHERE status <> 'done' 上会阻塞到第一个人提交，
+        //    然后看到 status='done' → 0 行 → 20006。
+
         // ---- 1. 参数校验（含跨字段条件约束）----
         String result = normalizeResult(request.getResult());
         AuditReason reason = requireValidReason(request.getReasonCode());
@@ -668,6 +689,194 @@ public class AuditServiceImpl implements AuditService {
         resp.setNotified(notified);
         resp.setResult(result);
         return resp;
+    }
+
+    // ==================================================================================
+    //  3.8.5 审核视角取帖子 · 3.8.6 不经任务直接处置 · 3.10 AI 自动处置
+    // ==================================================================================
+
+    @Override
+    public AuditPostVO getPostForAudit(Long postId) {
+        Post post = postMapper.selectById(postId);
+        if (post == null) {
+            throw new BizException(ErrorCode.NOT_FOUND, "帖子不存在或已删除");
+        }
+        AuditPostVO vo = new AuditPostVO();
+        vo.setTargetType(TARGET_POST);
+        vo.setTargetId(post.getId());
+        vo.setAnonymousIdentityId(post.getAnonymousIdentityId());
+        vo.setContent(post.getContent());
+        vo.setEmotionTag(post.getEmotionTag());
+        vo.setIpRegion(post.getIpRegion());
+        // ⭐ 审核视角**任何状态都可读**：否则"想处置已屏蔽的帖子"反而没有入口
+        vo.setPostStatus(post.getStatus());
+        vo.setCreatedAt(post.getCreatedAt());
+        vo.setImages(loadImageUrls(post.getId()));
+        vo.setDisplayName(loadDisplayNameOnly(post.getAnonymousIdentityId()));
+        Long ownerId = authService.ownerIdOfPost(postId);
+        vo.setPreviousViolations(ownerId == null ? 0 : auditTaskMapper.countPreviousViolations(ownerId));
+        return vo;
+    }
+
+    /** 只取 {@code display_name} 一列（不把 {@code user_id} 读进内存，与列表页同一纪律） */
+    private String loadDisplayNameOnly(Long identityId) {
+        if (identityId == null) {
+            return null;
+        }
+        AnonymousIdentity identity = identityMapper.selectOne(
+                new LambdaQueryWrapper<AnonymousIdentity>()
+                        .select(AnonymousIdentity::getDisplayName)
+                        .eq(AnonymousIdentity::getId, identityId));
+        return identity == null ? null : identity.getDisplayName();
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public AuditHandleResponse disposeDirectly(String targetType, Long targetId,
+                                               Long auditorId, AuditHandleRequest request) {
+        if (!TARGET_POST.equals(targetType) && !TARGET_COMMENT.equals(targetType)) {
+            throw new BizException(ErrorCode.PARAM_ERROR, "targetType 只能是 post / comment");
+        }
+
+        // ---- 1. 参数校验（与任务处置完全同一套口径）----
+        String result = normalizeResult(request.getResult());
+        AuditReason reason = requireValidReason(request.getReasonCode());
+        Integer banDays = normalizeBanDays(result, request.getBanDays());
+        String reasonDetail = request.getReasonDetail() == null
+                ? null : request.getReasonDetail().trim();
+
+        // ---- 2. 内容必须存在（直接处置时 id 打错必须报错，不能静默"成功"）----
+        String beforeStatus;
+        if (TARGET_POST.equals(targetType)) {
+            Post p = postMapper.selectById(targetId);
+            if (p == null) {
+                throw new BizException(ErrorCode.NOT_FOUND, "帖子不存在或已删除");
+            }
+            beforeStatus = p.getStatus();
+        } else {
+            Comment c = commentMapper.selectById(targetId);
+            if (c == null) {
+                throw new BizException(ErrorCode.NOT_FOUND, "评论不存在或已删除");
+            }
+            beforeStatus = c.getStatus();
+        }
+
+        // ---- 3. 复用与任务处置相同的动作（四档 / TTL / 账号）----
+        //    用一条**不落库**的任务对象承载 targetType/targetId：
+        //    applyDisposition / notifyAuthor 只依赖这两个字段。
+        AuditTask target = new AuditTask();
+        target.setTargetType(targetType);
+        target.setTargetId(targetId);
+        String newStatus = applyDisposition(target, result, banDays, reason, reasonDetail);
+
+        // ---- 4. 通知作者（失败不回滚处置，与任务处置一致）----
+        boolean notified = notifyAuthor(target, result, banDays, reason, reasonDetail);
+
+        // ---- 5. 关掉该内容上残留的 pending 任务，避免队列里留僵尸任务 ----
+        String reasonText = composeReason(reason.getCode(), reasonDetail);
+        List<AuditTask> pendings = auditTaskMapper.selectList(new LambdaQueryWrapper<AuditTask>()
+                .eq(AuditTask::getTargetType, targetType)
+                .eq(AuditTask::getTargetId, targetId)
+                .ne(AuditTask::getStatus, "done"));
+        for (AuditTask t : pendings) {
+            auditTaskMapper.markDoneIfPending(t.getId(), result, reasonText, auditorId);
+        }
+
+        // ---- 6. 留痕（规范禁止手工 insert operation_log → 走 OperationLogService）----
+        recordAuditLog(auditorId, "AUDIT_DIRECT_DISPOSE", targetType, targetId,
+                reasonText, beforeStatus, newStatus, result);
+
+        log.info("直接处置完成（不经任务）：{}#{}, auditorId={}, result={}, {} → {}",
+                targetType, targetId, auditorId, result, beforeStatus, newStatus);
+
+        AuditHandleResponse resp = new AuditHandleResponse();
+        resp.setPostStatus(newStatus);
+        resp.setNotified(notified);
+        resp.setResult(result);
+        return resp;
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public boolean autoBlockByAi(String targetType, Long targetId, double riskScore) {
+        if (!TARGET_POST.equals(targetType) && !TARGET_COMMENT.equals(targetType)) {
+            return false;
+        }
+
+        // ---- 1. 只处置"仍然公开可见"的内容：已屏蔽/已删除的不重复动作 ----
+        String beforeStatus;
+        if (TARGET_POST.equals(targetType)) {
+            Post p = postMapper.selectById(targetId);
+            if (p == null || !com.campus.treehole.enums.PostStatus.PUBLISHED.getCode()
+                    .equals(p.getStatus())) {
+                return false;
+            }
+            beforeStatus = p.getStatus();
+        } else {
+            Comment c = commentMapper.selectById(targetId);
+            if (c == null || !com.campus.treehole.enums.PostStatus.PUBLISHED.getCode()
+                    .equals(c.getStatus())) {
+                return false;
+            }
+            beforeStatus = c.getStatus();
+        }
+
+        // ---- 2. 自动屏蔽（只改状态、不删数据；审核员点 pass 即可恢复）----
+        //    ⚠️ 自动处置的是**内容**、不是**账号** —— 不触碰 user 表，
+        //    因此也不受"不能处置管理员账号"的限制（管理员的帖子真违规同样该被限制，
+        //    而且他自己能在任务里看到并复核）。
+        AuditTask target = new AuditTask();
+        target.setTargetType(targetType);
+        target.setTargetId(targetId);
+        String detail = "AI 自动识别为高风险内容（风险分 " + String.format("%.2f", riskScore)
+                + "），已自动限制并转人工复核";
+        String newStatus = applyDisposition(target, "block", 0, AuditReason.OTHER, detail);
+        boolean notified = notifyAuthor(target, "block", 0, AuditReason.OTHER, detail);
+
+        // ---- 3. 留痕：操作人记为系统（operator_id = 0 / role = system）----
+        recordAuditLog(0L, "AI_AUTO_BLOCK", targetType, targetId,
+                composeReason(AuditReason.OTHER.getCode(), detail),
+                beforeStatus, newStatus, "block");
+
+        log.warn("[AI 自动处置] {}#{} 风险分={} 达到自动屏蔽阈值，已限制并转人工复核（notified={}）",
+                targetType, targetId, riskScore, notified);
+        return true;
+    }
+
+    /**
+     * 写一条审核侧操作日志。
+     *
+     * <p>{@code operatorId = 0} 表示**系统动作**（AI 自动处置）——{@code operation_log}
+     * 没有外键约束，用 0 作为"非人类操作人"是安全的；{@code operator_role = system}
+     * 让审计查询能一眼区分"人干的"与"AI 干的"。
+     *
+     * <p>⚠️ 日志失败**不影响**已完成的处置（与 {@code OperationLogAspect} 同一原则）。
+     */
+    private void recordAuditLog(Long operatorId, String action, String targetType,
+                                Long targetId, String reason,
+                                String beforeStatus, String afterStatus, String result) {
+        try {
+            OperationLog entry = new OperationLog();
+            boolean system = operatorId == null || operatorId <= 0;
+            entry.setOperatorId(system ? 0L : operatorId);
+            if (system) {
+                entry.setOperatorRole("system");
+            } else {
+                var user = UserContext.get();
+                entry.setOperatorRole(user == null ? "auditor" : user.getRole());
+            }
+            entry.setAction(action);
+            entry.setTargetType(targetType);
+            entry.setTargetId(targetId);
+            entry.setReason(reason);
+            // 快照只记变更字段（不抄内容全文 —— 长期留存表不该让被屏蔽内容永久可读）
+            entry.setBeforeSnapshot("{\"status\":\"" + beforeStatus + "\"}");
+            entry.setAfterSnapshot("{\"status\":\"" + afterStatus + "\",\"result\":\"" + result + "\"}");
+            operationLogService.record(entry);
+        } catch (Exception e) {
+            log.error("⭐ 写审核操作日志失败（不影响处置本身）：action={}, {}#{}",
+                    action, targetType, targetId, e);
+        }
     }
 
     /**

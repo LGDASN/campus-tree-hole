@@ -27,6 +27,19 @@ import java.time.LocalDateTime;
  * <p>入参是 {@code userId}，由调用方通过受控反查入口
  * （{@code AuthService.ownerIdOfPost} / {@code ownerIdOfComment}）取得。
  * 本服务<b>不提供任何"根据内容反查作者"的能力</b> —— 那会让反查出口又多一个。
+ *
+ * <h2>⭐ 管理员账号受保护（3.8.3 / 3.11.2 / 4.4）</h2>
+ *
+ * <p>{@link #mute} / {@link #banPermanently} / {@link #limit} 在动库之前会查一次目标
+ * 的 {@code role}，<b>目标是 {@code admin} 时抛 {@code 10003}</b>，且不写任何状态。
+ *
+ * <p><b>为什么这道闸只能装在这里</b>：审核模块被硬约束禁止触碰 {@code user} 表
+ * （拿不到 user 表就写不出泄露 userId 的代码），它<b>没有能力</b>判断"作者是不是管理员"。
+ * 若不做这一步，"管理员发过内容 → 被举报 → 审核员处置时选 {@code ban}"就能把管理员
+ * 永久封禁、无法恢复 —— 正好绕开管理端的同一道保护。
+ *
+ * <p>{@link #applyStatus} <b>刻意不做</b>该校验：它的调用方（管理端）已经做了，
+ * 保持"能写什么"与"该不该写"的分工不变。
  */
 public interface UserSanctionService {
 

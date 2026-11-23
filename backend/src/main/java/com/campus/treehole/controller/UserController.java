@@ -7,6 +7,7 @@ import com.campus.treehole.dto.request.PrivacySettingRequest;
 import com.campus.treehole.dto.response.MyPostItemResponse;
 import com.campus.treehole.dto.response.UserInfoResponse;
 import com.campus.treehole.security.annotation.RequireLogin;
+import com.campus.treehole.security.UserContext;
 import com.campus.treehole.dto.response.MyCommentItemResponse;
 import com.campus.treehole.dto.response.FeedItemResponse;
 import com.campus.treehole.service.UserService;
@@ -40,6 +41,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class UserController {
 
     private final UserService userService;
+    private final com.campus.treehole.service.RecentPostService recentPostService;
 
     /**
      * 当前用户信息 —— {@code GET /user/me}（3.1.4）。
@@ -205,5 +207,62 @@ public class UserController {
             @RequestParam(required = false) Long cursor,
             @RequestParam(required = false) Integer size) {
         return Result.success(userService.getMyFavorites(cursor, size));
+    }
+
+    /**
+     * 我点赞的帖子 —— {@code GET /user/liked}（3.1.11）。
+     *
+     * <p><b>⭐ 与收藏共用一套实现</b>：同表（{@code like_record}）、同游标语义、
+     * 同一套可见性过滤 —— 复制一份只会让"屏蔽内容过滤"在两边慢慢分叉。
+     */
+    @Operation(summary = "我点赞的帖子",
+            description = """
+                    按点赞时间倒序的游标分页，结构同 3.4.4 的卡片（`FeedItemResponse`）。
+
+                    **⭐ 已过滤不可见内容**：屏蔽 / 待审 / 已销毁 / 已删除的帖子不会出现
+                    （与收藏列表同一条纪律：列表里出现的每一条都必须点得开）。
+
+                    **参数**：`cursor`（上一页最后一条的 `like_record.id`）、`size` 默认 10、最大 20。
+
+                    **错误码**：`10002`（未登录）。
+                    """)
+    @GetMapping("/liked")
+    public Result<CursorResult<FeedItemResponse>> getMyLikedPosts(
+            @RequestParam(required = false) Long cursor,
+            @RequestParam(required = false) Integer size) {
+        return Result.success(userService.getMyLikedPosts(cursor, size));
+    }
+
+    /**
+     * 常逛的帖子 —— {@code GET /user/recent-posts}（3.1.10）。
+     *
+     * <p><b>⭐ 数据从哪来</b>：用户每次<b>打开某条帖子详情</b>时由服务端记一次浏览
+     * （{@code post_view} 表，同人同帖只累加计数）；本接口按"浏览次数倒序 + 最近时间倒序"返回。
+     *
+     * <p><b>⚠️ 这是"我自己的"行为数据</b>：只返回当前登录用户看过的帖子
+     * （{@code userId} 取自登录态，<b>不接受外部传入</b>），
+     * 出参不含 {@code userId}，也<b>不提供</b>"谁看过我的帖子"的反向查询。
+     */
+    @Operation(summary = "常逛的帖子",
+            description = """
+                    当前用户**反复浏览过**的帖子列表（侧栏"常逛的帖子"小部件用它）。
+
+                    **数据来源**：每次打开帖子详情（3.4.5）由服务端记录一次浏览；
+                    同一人同一帖只保留一行并累加 `viewCount`（幂等，刷新不会产生垃圾行）。
+
+                    **排序**：`viewCount` 倒序 → 相同次数按 `lastViewedAt` 倒序。
+
+                    **⭐ 已自动过滤不可见内容**：屏蔽 / 待审 / 已销毁 / 已删除的帖子不会出现在这里
+                    （否则点进去只会拿到 `20002`）。前端无需再判断。
+
+                    **参数**：`size` 默认 5、最大 20。
+
+                    **错误码**：`10002`（未登录）。
+                    """)
+    @GetMapping("/recent-posts")
+    public Result<java.util.List<com.campus.treehole.dto.response.RecentPostItemResponse>> recentPosts(
+            @RequestParam(required = false) Integer size) {
+        Long userId = UserContext.requireUserId();
+        return Result.success(recentPostService.listRecent(userId, size));
     }
 }

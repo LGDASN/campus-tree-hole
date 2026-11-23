@@ -107,6 +107,7 @@ CREATE TABLE IF NOT EXISTS `post` (
   `id`                    BIGINT UNSIGNED NOT NULL AUTO_INCREMENT COMMENT '帖子ID',
   `school`                VARCHAR(128) NOT NULL COMMENT '归属学校（内容围墙依据，来自发帖人 user.school）',
   `anonymous_identity_id` BIGINT UNSIGNED NOT NULL COMMENT '⭐匿名身份ID(逻辑外键->anonymous_identity.id)。注意：本表不存 user_id',
+  `title`                 VARCHAR(60) NOT NULL DEFAULT '' COMMENT '⭐标题（列表/热门区/详情展示；未传时由正文前 24 字生成）',
   `content`               TEXT NOT NULL COMMENT '正文（1-2000字）',
   `emotion_tag`           VARCHAR(16) NOT NULL DEFAULT 'none' COMMENT '情绪标签: none/happy/anxious/sad/angry/help/confess/complain/thank/slack',
   `status`                VARCHAR(16) NOT NULL DEFAULT 'published' COMMENT '帖子状态: draft/pending/published/self_only/blocked/destroyed/deleted',
@@ -466,7 +467,30 @@ CREATE TABLE IF NOT EXISTS `upload_record` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='图片上传记录表';
 
 -- ============================================================================
---  建表完成（15 张）
+-- 16. post_view —— 浏览记录表（"常逛的帖子"数据源，3.1.10）
+-- ============================================================================
+-- ⭐ 为什么单独建表而不是给 post 加 view_count：
+--    ① 需求是"**我**常逛哪些帖子"，是**人 × 帖**的二元关系，不是帖子自身属性；
+--       给 post 加一列只能记"总浏览量"，做不出个人榜单。
+--    ② 用 (user_id, post_id) 唯一索引 + 原子自增，天然幂等：同一条刷新 10 次也只是一行、计数 +10，
+--       不会产生 10 行垃圾。
+--    ③ 记录里**只有 user_id 与 post_id**，不含任何身份信息 —— 它本身就是"谁看过什么"，
+--       所以接口只对本人在登录态下开放，绝不出现在任何公开响应里。
+-- ============================================================================
+CREATE TABLE IF NOT EXISTS `post_view` (
+  `id`             BIGINT UNSIGNED NOT NULL AUTO_INCREMENT,
+  `user_id`        BIGINT UNSIGNED NOT NULL COMMENT '浏览者（真实用户，仅本人可查）',
+  `post_id`        BIGINT UNSIGNED NOT NULL COMMENT '被浏览的帖子',
+  `view_count`     INT UNSIGNED    NOT NULL DEFAULT 1 COMMENT '累计浏览次数（常逛排序依据）',
+  `last_viewed_at` DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '最近一次浏览时间（次级排序）',
+  `created_at`     DATETIME(3)     NOT NULL DEFAULT CURRENT_TIMESTAMP(3) COMMENT '首次浏览时间',
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uk_user_post` (`user_id`, `post_id`) COMMENT '同一人同一帖只保留一行（ON DUPLICATE KEY 自增）',
+  KEY `idx_user_freq` (`user_id`, `view_count` DESC, `last_viewed_at` DESC) COMMENT '常逛列表：按次数倒序，同次数按最近时间'
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='浏览记录表（常逛的帖子）';
+
+-- ============================================================================
+--  建表完成（16 张）
 -- ============================================================================
 --  1. user                用户账号
 --  2. anonymous_identity  ⭐ 匿名身份（核心隔离表）
@@ -483,6 +507,7 @@ CREATE TABLE IF NOT EXISTS `upload_record` (
 -- 13. operation_log       操作审计日志
 -- 14. school              ⭐ 学校白名单（内容围墙配置源）
 -- 15. upload_record       ⭐ 图片上传记录（归属校验 + 元数据补全 + 孤儿回收）
+-- 16. post_view           ⭐ 浏览记录（"常逛的帖子"；人×帖 唯一，原子自增）
 --
 -- 下一步：执行 seed.sql 插入种子数据（管理员账号 / 敏感词库 / 演示帖子 / 演示学校）
 -- ============================================================================

@@ -92,6 +92,11 @@ treehole:
     # 以下开关默认关闭，申请到 Key 后在 application-local.yml 打开
     audit-enabled: false
     audit-threshold: 0.7
+    # ⭐ AI 自动处置（3.10 补充）：风险分 ≥ auto-block-threshold 的内容，
+    #    发布后立即被自动限制（blocked + 暂停 TTL + 通知作者 + 审计），并留 urgent 任务供复核。
+    #    两档之间（0.7~0.9）只建人工任务、内容保持可见 —— 避免误判直接变成"帖子莫名消失"。
+    auto-block-enabled: true
+    auto-block-threshold: 0.9
     audit-timeout-ms: 5000
     audit-max-tokens: 512
     reply-enabled: false

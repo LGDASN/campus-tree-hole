@@ -43,6 +43,18 @@ public class Post {
     /** ⭐ 匿名身份 ID（逻辑外键 → anonymous_identity.id）。<b>本表刻意不存 userId</b> */
     private Long anonymousIdentityId;
 
+    /**
+     * ⭐ 标题（≤60 字）。
+     *
+     * <p><b>为什么列表与热门区要展示标题而不是正文片段</b>：正文可能有 2000 字，
+     * 列表里只能截断成一句"半截话"，用户无法判断值不值得点开；标题是**作者自己提炼的意图**，
+     * 信息密度远高于前 30 个字符。
+     *
+     * <p><b>⚠️ 未传标题时由正文前 24 字派生</b>（见 {@code PostServiceImpl.normalizeTitle}）：
+     * 老数据与第三方调用不会因为少一个字段就发不出帖，同时保证**任何列表都有标题可展示**。
+     */
+    private String title;
+
     /** 正文（1-2000 字） */
     private String content;
 

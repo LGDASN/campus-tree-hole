@@ -31,6 +31,9 @@ public class MyPostItemResponse {
      */
     private String displayName;
 
+    /** ⭐ 标题（≤60 字）：我的树洞列表展示 */
+    private String title;
+
     /** 正文（列表用，前端按需截断展示；不做服务端截断，避免详情与列表文案不一致） */
     private String content;
 

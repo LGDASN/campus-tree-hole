@@ -78,6 +78,71 @@ public interface PostMapper extends BaseMapper<Post> {
     List<Map<String, Object>> countGroupBySchool();
 
     /**
+     * 某人**收到**的赞总数（自己所有帖子的 {@code like_count} 之和）—— 个人主页「获赞」。
+     *
+     * <p><b>⚠️ 为什么用子查询而不是 {@code post.user_id}</b>：{@code post} 表刻意不存
+     * {@code user_id}，"我的帖子"只能经 {@code anonymous_identity} 反查。
+     * 用子查询而非 JOIN，是让"身份表被访问"这件事在 SQL 里显式可见
+     * （与 3.1.8 的两步查询同一思路）。
+     *
+     * <p><b>⚠️ 必须显式写 {@code deleted_at IS NULL}</b>：手写 {@code @Select}
+     * 不会被 {@code @TableLogic} 追加条件。
+     */
+    @Select("SELECT COALESCE(SUM(p.like_count), 0) FROM post p "
+            + "WHERE p.deleted_at IS NULL AND p.anonymous_identity_id IN "
+            + "(SELECT ai.id FROM anonymous_identity ai WHERE ai.user_id = #{userId})")
+    long sumLikeCountByOwner(@Param("userId") Long userId);
+
+    /**
+     * 统计某个学校在时间窗内**各情绪标签的帖子数**（首页右栏「热门话题」，3.4.8）。
+     *
+     * <p><b>⭐ 为什么是显式 {@code @Select} 而不是 {@code selectMaps(wrapper)}</b>：
+     * 这里要的是 {@code GROUP BY + ORDER BY COUNT(*) DESC + LIMIT}，
+     * 条件构造器写得出但可读性差；本项目对聚合查询统一用显式 SQL（与
+     * {@link #countGroupBySchool()} 同一取舍）。
+     *
+     * <p><b>⚠️ 三个条件都不能省</b>：
+     * <ul>
+     *   <li>{@code deleted_at IS NULL} —— 手写 SQL 不会被 {@code @TableLogic} 自动追加</li>
+     *   <li>{@code status = 'published'} —— 话题榜绝不能把待审/屏蔽内容算成"热门"</li>
+     *   <li>{@code emotion_tag <> 'none'} —— "未标注"不是一个话题，见 3.4.8 的设计说明</li>
+     * </ul>
+     *
+     * @param school 学校（围墙）
+     * @param since  时间窗起点（含）
+     * @param limit  取前 N 个
+     * @return 每行 {@code tag} + {@code cnt}（列名与别名一致，便于内存映射）
+     */
+    /**
+     * 某个情绪标签下**全部**（不限时间窗）的可见帖子数 —— 话题删除校验的依据。
+     *
+     * <p><b>⚠️ 为什么与榜单口径分开</b>：榜单是"最近 7 天"，而删除校验必须看全部 ——
+     * 否则会出现"榜单显示 0 条，却因为有一条三个月前的帖子而删不掉"的费解情况。
+     */
+    @Select("SELECT COUNT(*) FROM post WHERE deleted_at IS NULL AND status = 'published' "
+            + "AND destroyed_at IS NULL AND emotion_tag = #{tag}")
+    long countByEmotionTag(@Param("tag") String tag);
+
+    /**
+     * 全平台（不限学校）各情绪标签在时间窗内的帖子数 —— 话题榜单用。
+     *
+     * <p>与 {@link #countEmotionTagInWindow} 的区别：后者限定学校（首页右栏按本校），
+     * 前者用于管理端"话题活跃度"的整体视图。
+     */
+    @Select("SELECT emotion_tag AS tag, COUNT(*) AS cnt FROM post "
+            + "WHERE status = 'published' AND deleted_at IS NULL AND destroyed_at IS NULL "
+            + "AND emotion_tag <> 'none' AND created_at >= #{since} "
+            + "GROUP BY emotion_tag")
+    List<Map<String, Object>> countEmotionTagSince(@Param("since") LocalDateTime since);
+    @Select("SELECT emotion_tag AS tag, COUNT(*) AS cnt FROM post "
+            + "WHERE school = #{school} AND status = 'published' AND deleted_at IS NULL "
+            + "AND destroyed_at IS NULL AND emotion_tag <> 'none' AND created_at >= #{since} "
+            + "GROUP BY emotion_tag ORDER BY cnt DESC, emotion_tag ASC LIMIT #{limit}")
+    List<Map<String, Object>> countEmotionTagInWindow(@Param("school") String school,
+                                                     @Param("since") LocalDateTime since,
+                                                     @Param("limit") int limit);
+
+    /**
      * ⭐ 判断帖子**物理上**是否存在（**绕过 {@code @TableLogic} 的自动过滤**）。
      *
      * <p><b>⭐⭐ 为什么需要这个方法 —— 它是 {@code 10004} 与 {@code 20002} 能区分开的前提</b>

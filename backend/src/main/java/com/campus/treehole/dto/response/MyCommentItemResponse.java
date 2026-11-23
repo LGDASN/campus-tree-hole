@@ -61,6 +61,9 @@ public class MyCommentItemResponse {
 
         private Long postId;
 
+        /** ⭐ 原帖标题（评论列表用它代替"半截正文"，与列表/热门区口径一致） */
+        private String title;
+
         /** 帖子正文摘要（截断到 30 字） */
         private String contentSnippet;
 

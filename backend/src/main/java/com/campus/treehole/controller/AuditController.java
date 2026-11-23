@@ -230,4 +230,63 @@ public class AuditController {
         Long auditorId = UserContext.requireUserId();
         return Result.success(auditService.handleTask(id, auditorId, request));
     }
+
+    /**
+     * 审核视角取帖子 —— {@code GET /audit/posts/{id}}（3.8.5）。
+     *
+     * <p><b>⭐ 为什么需要它</b>：普通详情接口对"已屏蔽/待审"的内容只对作者开放，
+     * 审核员点进去是 {@code 20002} —— 于是"想处置一条已屏蔽的帖子"反而没有入口。
+     * 本接口**任何状态都可读**，且出参是 {@link com.campus.treehole.dto.response.AuditPostVO}
+     * （**不含 {@code userId}**，与审核任务详情同一道保护）。
+     */
+    @Operation(summary = "审核视角取帖子（任意状态）",
+            description = """
+                    审核员/管理员按帖子 ID 直接查看内容，**不受"仅作者可见"限制**。
+
+                    **⭐ 出参是审核专用 VO**：只有 `anonymousIdentityId` 与 `displayName`，
+                    **绝不含 `userId`**；`ipRegion` 只到省级。
+
+                    **典型用途**：审核员发现一条违规帖子（AI 未命中、也没人举报），
+                    直接按 ID 打开内容并处置（3.8.6），不必先有审核任务。
+
+                    **错误码**：`10004`（帖子不存在或已删除）· `10002` · `10003`。
+                    """)
+    @GetMapping("/audit/posts/{id}")
+    public Result<com.campus.treehole.dto.response.AuditPostVO> getPostForAudit(
+            @PathVariable Long id) {
+        return Result.success(auditService.getPostForAudit(id));
+    }
+
+    /**
+     * 不经任务直接处置一条帖子 —— {@code POST /audit/posts/{id}/disposition}（3.8.6）。
+     *
+     * <p><b>⭐ 补齐的缺口</b>：过去审核入口只有"审核任务"，没有任务就**无法处置**
+     * （AI 没命中、没人举报，但审核员自己发现了违规内容）。
+     *
+     * <p>与任务处置走**同一套**逻辑：四档结果、理由必填、通知作者、审计留痕、
+     * "不能处置管理员账号"的保护；若该内容有 pending 任务，会一并置为 done。
+     */
+    @Operation(summary = "直接处置帖子（不经任务）",
+            description = """
+                    审核员/管理员对任意帖子执行处置，**不要求该帖子存在审核任务**。
+
+                    **请求体与 3.8.3 完全一致**：`result`（pass/limit/block/ban）、
+                    `reasonCode`（必填，取自 3.8.4）、`banDays`（`result=ban` 时必填，0=永久）、
+                    `reasonDetail`（选填）。
+
+                    **行为**：
+                    - 处置内容状态、作者账号（`ban`/`limit`）、TTL（`block` 暂停、`pass` 重算）；
+                    - 通知作者（含理由，不可关闭）；
+                    - 写审计日志（`action=AUDIT_DIRECT_DISPOSE`，含前后状态快照）；
+                    - 该帖子若有 `pending` 任务，一并置 `done`（不留僵尸任务）。
+
+                    **错误码**：`10004`（帖子不存在）· `10001`（result/理由/天数非法）·
+                    `10003`（非审核员）· `10002`（未登录）。
+                    """)
+    @PostMapping("/audit/posts/{id}/disposition")
+    public Result<AuditHandleResponse> disposePost(@PathVariable Long id,
+                                                  @Valid @RequestBody AuditHandleRequest request) {
+        Long auditorId = UserContext.requireUserId();
+        return Result.success(auditService.disposeDirectly("post", id, auditorId, request));
+    }
 }
