@@ -88,6 +88,13 @@ public class AiAuditAsyncService {
         if (targetId == null || content == null || content.isBlank()) {
             return;
         }
+        // ⭐ 没配 Key 就别发请求：否则每次发帖都会打一次必然 401 的 HTTP，
+        //    既浪费时间又在日志里堆"降级"告警（和 AiReplyGenerator 的处理保持一致）。
+        //    这也让 application-local.yml 里"只填 Key 即可启用"的约定真正成立。
+        if (!properties.hasApiKey()) {
+            log.debug("[AI跳过] 未配置 api-key，本条内容只走敏感词结果：{}#{}", targetType, targetId);
+            return;
+        }
         try {
             // ---- 1. 识别 ----
             AiAuditResult result = contentAuditClient.audit(content);
